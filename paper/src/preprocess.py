@@ -112,9 +112,12 @@ def generate_dataset(args: argparse.Namespace) -> dict:
             intervals["chrom"].isin(["chr" + str(i) for i in range(1, 23)])
         ]
 
-    return {
-        "intervals": intervals,
-    }
+    # fetch Hi-C data
+    # mat = intervals.apply(
+    #     lambda x: mat.fetch(f"{x['chrom']}:{x['start']}-{x['end']}"), axis=1
+    # )
+
+    return {"intervals": intervals}
 
 
 if __name__ == "__main__":
