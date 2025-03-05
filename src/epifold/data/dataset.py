@@ -1,0 +1,102 @@
+import grelu
+from torch.utils.data import Dataset
+from typing import List, Union, Optional
+import cooler
+import pandas as pd
+import numpy as np
+import grelu.sequence.format
+import grelu.io.bigwig
+import torch
+
+
+# TODO: data augmentation
+# TODO: process multiple bigwig files
+# TODO: hic data normalization
+class MultiOmicsDataset(Dataset):
+    """
+    A dataset class for multi-omics data.
+    Args:
+        mcool_file: str
+            The path to the mcool file.
+        resolution: int
+            The resolution of the Hi-C data.
+        genome: str
+            The genome version of the Hi-C data.
+        bigwig_files: Union[str, List[str]], optional
+            The path to the bigwig files.
+        bigwig_signal_max_clip: Union[float, List[float]], optional
+            The maximum value to clip the bigwig signal.
+    """
+
+    def __init__(
+        self,
+        intervals: pd.DataFrame,
+        # hic or hichip data
+        mcool_file: str,
+        resolution: int = 5000,
+        balance: bool = False,
+        chroms: Optional[List[str]] = None,
+        span: int = 2 * 10**6,
+        # genome information
+        genome: str = "hg38",
+        # optional epigenomic data
+        bigwig_files: Optional[Union[str, List[str]]] = None,
+        bigwig_signal_max_clip: Optional[Union[float, List[float]]] = None,
+        # data augmentation
+        max_seq_shift: int = 0,
+    ):
+        super().__init__()
+        self.intervals = intervals
+        self.mcool_file = mcool_file
+        self.resolution = resolution
+        self.balance = balance
+        self.chroms = chroms
+        self.span = span
+        self.genome = genome
+        self.bigwig_files = bigwig_files
+        self.bigwig_signal_max_clip = bigwig_signal_max_clip
+
+        self.cool = cooler.Cooler(f"{mcool_file}::resolutions/{resolution}")
+        print(self.cool.info)
+
+        self.target_size = f"{span // resolution}x{span // resolution}"
+
+    def fetch_region(self, region: str) -> np.ndarray:
+        mat = self.self.matrix(balance=self.balance).fetch(region)
+        # log transform
+        mat = np.log2(mat + 1)
+        # maximum clip at a certain quantile
+        # mat = np.clip(mat, a_min=0, a_max=self.max_hic_clip)
+        # quantile = np.quantile(mat, self.max_hic_clip_quantile)
+        # if quantile > 0:
+        #     mat = np.clip(mat, a_min=0, a_max=quantile)
+
+        # # scale to [0, 1]
+        # mat = (mat - mat.min()) / (mat.max() - mat.min())
+        return mat
+
+    def __len__(self):
+        return len(self.intervals)
+
+    def __getitem__(self, idx):
+        # seq is a pandas DataFrame with columns: chrom, start, end
+        # only one row
+        df = self.intervals.iloc[[idx]]
+        region = "{}:{}-{}".format(
+            df.chrom.values[0], df.start.values[0], df.end.values[0]
+        )
+        seq = grelu.sequence.format.convert_input_type(
+            df, "indices", genome=self.genome
+        )
+        # One-hot encode
+        seq = grelu.sequence.format.indices_to_one_hot(seq)[0]
+        label = torch.tensor(self.fetch_region(region), dtype=torch.float32)
+
+        if self.bw_file is not None:
+            bw_signal = grelu.io.bigwig.read_bigwig(df, self.bw_file, aggfunc=None)[0]
+            if self.bw_max_clip is not None:
+                bw_signal = np.clip(bw_signal, a_min=None, a_max=self.bw_max_clip)
+            bw_signal = torch.tensor(bw_signal, dtype=torch.float32)
+            seq = torch.cat([seq, bw_signal], dim=0)
+
+        return seq, label
