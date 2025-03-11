@@ -1,9 +1,99 @@
+import grelu.model
+import grelu.model.blocks
 import torch
 from torch import nn, Tensor
 from typing import Optional, Union
+import grelu
 from grelu.model.layers import Activation, Dropout
 
 # TODO: Add docstrings
+
+
+class Conv1dTower(grelu.model.blocks.ConvTower):
+    """1D Convolutional tower. Adapted from relu.model.blocks.ConvTower with enhancements:
+        - support for different input channels
+        - support for calculating output sequence length
+    """
+    def __init__(
+        self,
+        in_channels: int = 4,
+        input_seq_len: int = None,
+        **kwargs,
+    ):
+        """
+        I
+        Args:
+            input_seq_len: length of the input sequence
+            in_channels: number of input channels
+            **kwargs: additional arguments to pass to grelu.model.blocks.ConvTower:
+                n_blocks: Number of convolutional blocks, including the stem
+                stem_channels: Number of channels in the stem,
+                stem_kernel_size: Kernel width for the stem
+                kernel_size: Convolutional kernel width
+                channel_init: Initial number of channels,
+                channel_mult: Factor by which to multiply the number of channels in each block
+                dilation_init: Initial dilation
+                dilation_mult: Factor by which to multiply the dilation in each block
+                act_func: Name of the activation function
+                pool_func: Name of the pooling function
+                pool_size: Width of the pooling layers
+                dropout: Dropout probability
+                norm: If True, apply batch norm
+                residual: If True, apply residual connection
+                order: A string representing the order in which operations are
+                    to be performed on the input. For example, "CDNRA" means that the
+                    operations will be performed in the order: convolution, dropout,
+                    batch norm, residual addition, activation. Pooling is not included
+                    as it is always performed last.
+                crop_len: Number of positions to crop at either end of the output
+                dtype: Data type of the weights
+                device: Device on which to store
+        """
+        super().__init__(**kwargs)
+        self.input_seq_len = input_seq_len
+        self.in_channels = in_channels
+
+        # Change the input channels of the model to include the epigenomic signals
+        if self.in_channels > 4:
+            old_layer = self.blocks[0].conv
+            new_layer = torch.nn.Conv1d(
+                in_channels=in_channels,
+                out_channels=old_layer.out_channels,
+                kernel_size=old_layer.kernel_size,
+                stride=old_layer.stride,
+                padding=old_layer.padding,
+                dilation=old_layer.dilation,
+                bias=old_layer.bias,
+            )
+            # transfer the weights from the old conv layer to the new conv layer
+            # only transfer the weights for the first 4 channels
+            new_weight = torch.nn.Parameter(
+                torch.cat(
+                    [
+                        old_layer.weight,
+                        new_layer.weight[:, 4:, :],
+                    ],
+                    dim=1,
+                )
+            )
+            self.blocks[0].conv = new_layer
+            self.blocks[0].conv.weight = new_weight
+
+    @property
+    def output_seq_len(self) -> int:
+        """
+        Calculate the output sequence length
+        """
+        if self.input_seq_len is None:
+            raise ValueError(
+                "input_seq_len must be specified to calculate output_seq_len"
+            )
+        output_seq_len = self.input_seq_len
+        # generate a dummy input to calculate the output sequence length
+        dummy_input = torch.randn(1, self.in_channels, self.input_seq_len)
+        output = self(dummy_input)
+        output_seq_len = output.shape[-1]
+        return output_seq_len
 
 
 class Conv2dBlock(nn.Module):
