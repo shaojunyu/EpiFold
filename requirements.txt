@@ -6,3 +6,4 @@ enformer-pytorch
 pytorch-lightning
 grelu==1.0.4.post1.dev0
 cooler
+einops
