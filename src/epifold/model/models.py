@@ -1,66 +1,59 @@
+
 import torch
 import torch.nn as nn
 from einops import rearrange
-from .blocks import Conv2dTower
+from .blocks import Conv2dTower, Conv1dTower
 import grelu.model.blocks
 
 
 class EpiFoldModel(nn.Module):
+    """
+    EpiFold model
+    Args:
+        input_seq_len: length of the input sequence, default is 4Mb
+        input_channels: number of input channels, default is 4 for ATCG
+        chunk_size: size of the chunk
+        embedding_dim: size of the embedding for each chunk
+        encoder_params: parameters for the encoder, passed to grelu.model.blocks.ConvTower
+        transformer_params: parameters for the transformer, passed to grelu.model.blocks.TransformerTower
+        decoder_params: parameters for the decoder, passed to epifold.blocks.Conv2dTower
+    """
+
     def __init__(
         self,
-        seq_len: int = 2_000_000,  # length of the input sequence
+        input_seq_len: int = 4_000_000,  # length of the input sequence, default is 4Mb
+        input_channels: int = 4,  # number of input channels, default is 4 for ATCG
+        # chunk parameters
         chunk_size: int = 5_000,  # size of the chunk
         embedding_dim: int = 256,  # size of the embedding for each chunk
+        encoder_params: dict = {"stem_kernel_size": 15, "stem_channels": 64},
+        transformer_params: dict = {},
+        decoder_params: dict = {},
     ):
         super(EpiFoldModel, self).__init__()
-        self.seq_len = seq_len
+        self.input_seq_len = input_seq_len
+        self.input_channels = input_channels
         self.chunk_size = chunk_size
         self.embedding_dim = embedding_dim
-        # encoder
-        self.seq_encoder = grelu.model.blocks.ConvTower(
-            stem_channels=64,
-            stem_kernel_size=15,
-            n_blocks=9,
-            channel_init=64,
-            channel_mult=1.2,
-            kernel_size=5,
-            norm=True,
-            pool_func="attn",
-            pool_size=2,
-            residual=True,
-        )
-        # generate a test input to check the output shape
-        x = torch.randn(1, 4, chunk_size)
-        x = self.seq_encoder(x)
-        print(f"Output shape of SeqEncoder: {x.shape}")
+        
+        encoder_params["in_channels"] = input_channels
+        encoder_params["input_seq_len"] = chunk_size
+        self.seq_encoder = Conv1dTower(**encoder_params)
+        
+
         self.fc1 = nn.Linear(
-            x.shape[1] * x.shape[2],
-            embedding_dim,
+            in_features=self.seq_encoder.output_seq_len * self.seq_encoder.out_channels,
+            out_features=embedding_dim,
         )
-        # delete the test input
-        del x
 
-        # self.SeqEncoder = nn.Sequential(
-        #     seq_encoder,
-        #     # fc1,
-        # )
-
+        transformer_params["in_channels"] = embedding_dim
         self.transformer_tower = grelu.model.blocks.TransformerTower(
-            in_channels=embedding_dim,
-            n_blocks=9,
-            n_heads=8,
-            n_pos_features=64,
-            # flash_attn=True,
+            **transformer_params
         )
 
         # decoder
-        decoder_tower = Conv2dTower(
-            in_channels=512,
-            stem_channels=256,
-            channel_init=256,
-            n_blocks=9,
-            dilation_mult=2,
-        )
+        decoder_params["in_channels"] = embedding_dim * 2
+        decoder_tower = Conv2dTower(**decoder_params)
         decoder_head = nn.Conv2d(decoder_tower.out_channels, 1, kernel_size=1)
         self.decoder = nn.Sequential(decoder_tower, decoder_head)
 
@@ -71,7 +64,6 @@ class EpiFoldModel(nn.Module):
                 f"Input length {length} is not divisible by chunk size {self.chunk_size}"
             )
         n_chunks = length // self.chunk_size
-        print(n_chunks)
         x = rearrange(
             x,
             "batch_size channels (n_chunk chunk_size) -> (batch_size n_chunk) channels chunk_size",
@@ -79,7 +71,6 @@ class EpiFoldModel(nn.Module):
         )
 
         x = self.seq_encoder(x)
-        print(x.shape)
         x = rearrange(
             x,
             "(batch_size n_chunk) channels new_seq_len -> batch_size n_chunk (channels new_seq_len)",
@@ -112,5 +103,5 @@ class EpiFoldModel(nn.Module):
         x = x.permute(0, 3, 1, 2)  # (batch_size, channels*2, n_chunk, n_chunk)
 
         # decode
-        x = self.decoder(x)
+        x = self.decoder(x).squeeze(1)
         return x
