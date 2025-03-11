@@ -3,6 +3,8 @@ from torch import nn, Tensor
 from typing import Optional, Union
 from grelu.model.layers import Activation, Dropout
 
+# TODO: Add docstrings
+
 
 class Conv2dBlock(nn.Module):
     """
@@ -99,4 +101,74 @@ class Conv2dBlock(nn.Module):
                 if self.residual:
                     x = torch.add(x, x_input)
 
+        return x
+
+
+class Conv2dTower(nn.Module):
+    def __init__(
+        self,
+        in_channels: int,
+        stem_channels: int = 64,
+        stem_kernel_size: int = 3,
+        n_blocks: int = 9,
+        channel_init: int = 64,
+        channel_mult: float = 1,
+        kernel_size: int = 3,
+        dilation_init: int = 1,
+        dilation_mult: float = 1,
+        act_func: str = "relu",
+        norm: bool = True,
+        residual: bool = True,
+        dropout: float = 0.0,
+        order: str = "CDNRA",
+    ):
+        super().__init__()
+        self.blocks = nn.ModuleList()
+        self.receptive_field = stem_kernel_size
+
+        # add stem block, only convolution and activation
+        self.blocks.append(
+            Conv2dBlock(
+                in_channels=in_channels,
+                out_channels=stem_channels,
+                kernel_size=stem_kernel_size,
+                act_func=act_func,
+                norm=False,
+                residual=False,
+                dropout=False,
+            )
+        )
+
+        # Add the remaining n-1 blocks
+        in_channels = stem_channels
+        out_channels = channel_init
+        dilation = dilation_init
+        for i in range(n_blocks):
+            self.blocks.append(
+                Conv2dBlock(
+                    in_channels=in_channels,
+                    out_channels=out_channels,
+                    kernel_size=kernel_size,
+                    dilation=dilation,
+                    act_func=act_func,
+                    norm=norm,
+                    residual=residual,
+                    dropout=dropout,
+                    order=order,
+                )
+            )
+
+            # Update receptive field
+            self.receptive_field += (kernel_size - 1) * dilation
+
+            if i == n_blocks - 1:
+                self.out_channels = out_channels
+            else:
+                in_channels = out_channels
+                out_channels = int(out_channels * channel_mult)
+                dilation = int(dilation * dilation_mult)
+
+    def forward(self, x: Tensor) -> Tensor:
+        for block in self.blocks:
+            x = block(x)
         return x
