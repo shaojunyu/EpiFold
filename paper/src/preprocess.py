@@ -37,13 +37,13 @@ def init_args() -> argparse.Namespace:
     parser.add_argument(
         "--span_size",
         type=int,
-        default=4 * 10**6,  # 4 Mb
+        default=4_000_000,  # 4 Mb
         help="genome span size",
     )
     parser.add_argument(
         "--step_size",
         type=int,
-        default=100_000,  # 100 kb
+        default=500_000,  # 500 kb
         help="step size",
     )
     parser.add_argument(
