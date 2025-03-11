@@ -12,7 +12,7 @@ import torch
 # TODO: data augmentation
 # TODO: process multiple bigwig files
 # TODO: hic data normalization
-class MultiOmicsDataset(Dataset):
+class GenomeInteractionDataset(Dataset):
     """
     A dataset class for multi-omics data.
     Args:
@@ -33,10 +33,8 @@ class MultiOmicsDataset(Dataset):
         intervals: pd.DataFrame,
         # hic or hichip data
         mcool_file: str,
-        resolution: int = 5000,
+        resolution: int,
         balance: bool = False,
-        chroms: Optional[List[str]] = None,
-        span: int = 2 * 10**6,
         # genome information
         genome: str = "hg38",
         # optional epigenomic data
@@ -50,19 +48,15 @@ class MultiOmicsDataset(Dataset):
         self.mcool_file = mcool_file
         self.resolution = resolution
         self.balance = balance
-        self.chroms = chroms
-        self.span = span
         self.genome = genome
         self.bigwig_files = bigwig_files
         self.bigwig_signal_max_clip = bigwig_signal_max_clip
 
         self.cool = cooler.Cooler(f"{mcool_file}::resolutions/{resolution}")
-        print(self.cool.info)
-
-        self.target_size = f"{span // resolution}x{span // resolution}"
+        # print(self.cool.info)
 
     def fetch_region(self, region: str) -> np.ndarray:
-        mat = self.self.matrix(balance=self.balance).fetch(region)
+        mat = self.cool.matrix(balance=self.balance).fetch(region)
         # log transform
         mat = np.log2(mat + 1)
         # maximum clip at a certain quantile
@@ -92,8 +86,10 @@ class MultiOmicsDataset(Dataset):
         seq = grelu.sequence.format.indices_to_one_hot(seq)[0]
         label = torch.tensor(self.fetch_region(region), dtype=torch.float32)
 
-        if self.bw_file is not None:
-            bw_signal = grelu.io.bigwig.read_bigwig(df, self.bw_file, aggfunc=None)[0]
+        if self.bigwig_files is not None:
+            bw_signal = grelu.io.bigwig.read_bigwig(
+                df, self.bigwig_files, aggfunc=None
+            )[0]
             if self.bw_max_clip is not None:
                 bw_signal = np.clip(bw_signal, a_min=None, a_max=self.bw_max_clip)
             bw_signal = torch.tensor(bw_signal, dtype=torch.float32)
