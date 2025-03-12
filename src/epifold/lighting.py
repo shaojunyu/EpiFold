@@ -68,7 +68,7 @@ class EpiFoldLightning(pl.LightningModule):
     def validation_step(self, batch, batch_idx):
         x, y = batch
         y_hat = self.forward(x)
-        loss = torch.nn.functional.mse_loss(y_hat, y)
+        loss = self.loss(y_hat, y)
         self.log(
             "val_loss",
             loss,
@@ -152,7 +152,9 @@ class EpiFoldLightning(pl.LightningModule):
         # Log the learning rate at the start of each batch
         learning_rate = self.optimizers().param_groups[0]["lr"]
         # refer to the grelu.lightning.LightningModel for the logger
-        self.log("learning_rate", learning_rate, on_epoch=True, on_step=False)
+        self.log(
+            "learning_rate", learning_rate, on_epoch=True, on_step=False, logger=True
+        )
 
     def configure_optimizers(self):
         optimizer = torch.optim.Adam(
