@@ -1,4 +1,3 @@
-from math import e
 import torch
 import torch.nn as nn
 from einops import rearrange
@@ -26,10 +25,37 @@ class EpiFoldModel(nn.Module):
         # chunk parameters
         chunk_size: int = 5_000,  # size of the chunk
         embedding_dim: int = 256,  # size of the embedding for each chunk
-        encoder_params: dict = {"stem_kernel_size": 15, "stem_channels": 64},
-        transformer_params: dict = {},
-        decoder_params: dict = {},
-    ):
+        encoder_params: dict = {
+            "n_blocks": 9,
+            "stem_kernel_size": 15,
+            "stem_channels": 64,
+            "channel_init": 64,
+            "kernel_size": 5,
+            "norm": True,
+            "pool_func": "attn",
+            "pool_size": 2,
+            "residual": True,
+        },
+        transformer_params: dict = {
+            "n_blocks": 1,
+            "n_heads": 8,
+            "n_pos_features": 32,
+            "key_len": 64,
+            "value_len": 64,
+            "pos_dropout": 0.01,
+            "attn_dropout": 0.05,
+            "ff_dropout": 0.05,
+        },
+        decoder_params: dict = {
+            "n_blocks": 8,
+            "stem_channels": 128,
+            "channel_init": 128,
+            "dilation_mult": 2,
+            "norm": True,
+            "residual": True,
+            "dropout": 0.05,
+        },
+    ) -> None:
         super(EpiFoldModel, self).__init__()
         self.input_seq_len = input_seq_len
         self.input_channels = input_channels
@@ -56,7 +82,11 @@ class EpiFoldModel(nn.Module):
         decoder_head = nn.Conv2d(decoder_tower.out_channels, 1, kernel_size=1)
         self.decoder = nn.Sequential(decoder_tower, decoder_head)
 
-    def forward(self, x):
+        print(f"encoder receptive field: {self.seq_encoder.receptive_field}")
+        print(f"decoder receptive field: {decoder_tower.receptive_field}")
+        print(f"embedding length for each chunk: {self.fc1.in_features}")
+
+    def forward(self, x) -> torch.Tensor:
         batch_size, _, length = x.shape  # (B, C, L)
         if length % self.chunk_size != 0:
             raise ValueError(
