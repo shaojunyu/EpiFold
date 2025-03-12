@@ -1,3 +1,4 @@
+from math import e
 import torch
 import torch.nn as nn
 from einops import rearrange
@@ -61,7 +62,6 @@ class EpiFoldModel(nn.Module):
             raise ValueError(
                 f"Input length {length} is not divisible by chunk size {self.chunk_size}"
             )
-        n_chunks = length // self.chunk_size
 
         # 1. split input sequence into chunks
         x = rearrange(
@@ -87,27 +87,15 @@ class EpiFoldModel(nn.Module):
         )
         x = self.transformer_tower(x)  # (B, embedding_dim, n_chunk)
 
-        # 5. generate feature pair embeddings
-        # X (B, embedding_dim, n_chunk) -> (B, embedding_dim * 2, n_chunk, n_chunk)
-        # Generate feature pairs
-        x = x.permute(0, 2, 1)  # (batch_size, n_chunk, embedding_dim)
-        
-        # x = torch.cat([torch.einsum("bik,bjk->bijk", x, x)], dim=-1)
-        # print(x.shape)
-        x_i = x.unsqueeze(2)  # (batch_size, n_chunk, 1, embedding_dim)
-        x_j = x.unsqueeze(1)  # (batch_size, 1, n_chunk, embedding_dim)
-
-        # Concatenate feature pairs
-        x = torch.cat(
-            [
-                x_i.expand(-1, -1, x.shape[1], -1),
-                x_j.expand(-1, x.shape[1], -1, -1),
-            ],
-            dim=-1,
-        )  # (batch_size, n_chunk, n_chunk, embedding_dim*2)
-
-        # covert to channels first
-        x = x.permute(0, 3, 1, 2)  # (batch_size, channels*2, n_chunk, n_chunk)
+        # 5. generate feature pair embeddings, Optimized for GPU
+        # Input: (batch, channels, length)
+        b, c, l = x.shape
+        # Create x_i (broadcast along rows): (batch, channels, length, 1) -> (batch, channels, length, length)
+        x_i = x.reshape(b, c, l, 1).expand(b, c, l, l)
+        # Create x_j (broadcast along columns): (batch, channels, 1, length) -> (batch, channels, length, length)
+        x_j = x.reshape(b, c, 1, l).expand(b, c, l, l)
+        # Concatenate x_i and x_j: (batch, channels, length, length) -> (batch, channels*2, length, length)
+        x = torch.cat([x_i, x_j], dim=1)
 
         # 6. decode
         x = self.decoder(x).squeeze(1)
