@@ -80,7 +80,7 @@ def init_args() -> argparse.Namespace:
     parser.add_argument(
         "--devices",
         type=list,
-        default=[0],
+        default=[0, 1],
         help="list of devices to use",
     )
     parser.add_argument(
@@ -92,7 +92,7 @@ def init_args() -> argparse.Namespace:
     parser.add_argument(
         "--max_epochs",
         type=int,
-        default=20,
+        default=40,
         help="maximum number of epochs",
     )
     return parser.parse_args()
@@ -109,7 +109,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
     train = intervals[~intervals["chrom"].isin(val_chroms + test_chroms)].reset_index(
         drop=True
     )
-    train = train.sample(frac=0.1, random_state=42)
+    # train = train.sample(frac=0.1, random_state=42)
     print(
         f"total intervals: {len(intervals)}, train: {len(train)}, val: {len(val)}, test: {len(test)}"
     )
@@ -183,16 +183,16 @@ if __name__ == "__main__":
         train_params={
             "batch_size": args.batch_size,
             "devices": args.devices,
-            "num_workers": args.batch_size,
+            "num_workers": 16,
             "learning_rate": args.learning_rate,
             "max_epochs": args.max_epochs,
             "output_dir": args.output_dir,
             "checkpoint": True,
         },
         scheduler_params={
-            # "scheduler": "cosine",
-            # "T_max": 10,
-            # "eta_min": 1e-6,
+            "scheduler": "cosine",
+            "T_max": 10,
+            "eta_min": 1e-6,
         },
     )
 
