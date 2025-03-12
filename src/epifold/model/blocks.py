@@ -1,3 +1,4 @@
+from re import U
 import grelu.model
 import grelu.model.blocks
 import torch
@@ -11,13 +12,15 @@ from grelu.model.layers import Activation, Dropout
 
 class Conv1dTower(grelu.model.blocks.ConvTower):
     """1D Convolutional tower. Adapted from relu.model.blocks.ConvTower with enhancements:
-        - support for different input channels
-        - support for calculating output sequence length
+    - support for different input channels
+    - support for calculating output sequence length
     """
+
     def __init__(
         self,
         in_channels: int = 4,
         input_seq_len: int = None,
+        padding: Union[int, str] = "same",
         **kwargs,
     ):
         """
@@ -79,6 +82,10 @@ class Conv1dTower(grelu.model.blocks.ConvTower):
             self.blocks[0].conv = new_layer
             self.blocks[0].conv.weight = new_weight
 
+        # update the padding
+        for block in self.blocks:
+            block.conv.padding = padding
+
     @property
     def output_seq_len(self) -> int:
         """
@@ -125,7 +132,9 @@ class Conv2dBlock(nn.Module):
             "D",  # Dropout
             "N",  # Normalization
             "R",  # Residual
-        ], "The string supplied in order must contain one occurrence each of A, C, D, N and R."
+        ], (
+            "The string supplied in order must contain one occurrence each of A, C, D, N and R."
+        )
         self.order = order
         self.residual = residual
 
@@ -161,9 +170,9 @@ class Conv2dBlock(nn.Module):
                     padding="same",
                 )
 
-        assert (
-            len(set(self.order).difference(set("CDNRA"))) == 0
-        ), "The string supplied in order contains a non-recognized letter."
+        assert len(set(self.order).difference(set("CDNRA"))) == 0, (
+            "The string supplied in order contains a non-recognized letter."
+        )
 
     def forward(self, x: Tensor) -> Tensor:
         """
