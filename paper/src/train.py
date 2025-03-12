@@ -1,12 +1,7 @@
 import argparse
-from datetime import datetime
 import os
-import numpy as np
 import pandas as pd
 import sys
-import torch
-from torch.utils.data import DataLoader
-import pytorch_lightning as pl
 
 # torch.backends.cuda.matmul.allow_tf32 = True
 # torch.backends.cudnn.benchmark = True
@@ -58,17 +53,11 @@ def init_args() -> argparse.Namespace:
         help="genome version",
     )
     parser.add_argument(
-        "--span_size",
+        "--window_size",
         type=int,
-        default=2_000_000,  # 4 Mb
-        help="genome span size",
+        default=4_000_000,  # 4 Mb
+        help="genome window size",
     )
-    # parser.add_argument(
-    #     "--step_size",
-    #     type=int,
-    #     default=100_000,  # 100 kb
-    #     help="step size",
-    # )
     parser.add_argument(
         "--output_dir",
         type=str,
@@ -88,6 +77,24 @@ def init_args() -> argparse.Namespace:
         default=2,
         help="batch size",
     )
+    parser.add_argument(
+        "--devices",
+        type=list,
+        default=[0],
+        help="list of devices to use",
+    )
+    parser.add_argument(
+        "--learning_rate",
+        type=float,
+        default=1e-3,
+        help="learning rate",
+    )
+    parser.add_argument(
+        "--max_epochs",
+        type=int,
+        default=20,
+        help="maximum number of epochs",
+    )
     return parser.parse_args()
 
 
@@ -102,7 +109,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
     train = intervals[~intervals["chrom"].isin(val_chroms + test_chroms)].reset_index(
         drop=True
     )
-    # train = train.sample(frac=0.1, random_state=42)
+    train = train.sample(frac=0.1, random_state=42)
     print(
         f"total intervals: {len(intervals)}, train: {len(train)}, val: {len(val)}, test: {len(test)}"
     )
@@ -136,106 +143,57 @@ def init_dataset(args: argparse.Namespace) -> dict:
         bigwig_files=args.bw_files,
         bigwig_signal_max_clip=None,
     )
-    return (
-        train_ds,
-        val_ds,
-        test_ds,
-    )
+    return (train, val, test, train_ds, val_ds, test_ds, val_chroms, test_chroms)
 
 
 if __name__ == "__main__":
     args = init_args()
-    # print(args)
-    train_ds, val_ds, test_ds = init_dataset(args)
-    train_loader = DataLoader(
+    (
+        train,
+        val,
+        test,
         train_ds,
-        batch_size=args.batch_size,
-        shuffle=True,
-        pin_memory=True,
-        num_workers=32,
-        prefetch_factor=1,
-        persistent_workers=True,
-    )
-    val_loader = DataLoader(
         val_ds,
-        batch_size=args.batch_size,
-        pin_memory=True,
-        num_workers=16,
-        prefetch_factor=1,
-        persistent_workers=True,
-    )
-    test_loader = DataLoader(
         test_ds,
-        batch_size=args.batch_size,
-        pin_memory=True,
-        num_workers=16,
-        prefetch_factor=1,
-        persistent_workers=True,
-    )
-    print(train_ds)
+        val_chroms,
+        test_chroms,
+    ) = init_dataset(args=args)
+
+    # make output directory
+    os.makedirs(args.output_dir, exist_ok=True)
+
+    data_params = {
+        "mcool_file": args.mcool_file,
+        "window_size": args.window_size,
+        "bw_files": args.bw_files,
+        "genome": args.genome,
+        "resolution": args.resolution,
+        "use_fold": args.use_fold,
+        "train_size": len(train),
+        "val_size": len(val),
+        "test_size": len(test),
+        "val_chroms": val_chroms,
+        "test_chroms": test_chroms,
+        # "bw_max_clip": bw_max_clip,
+    }
 
     lighting_model = epifold.lighting.EpiFoldLightning(
+        data_params=data_params,
         model_params={},
         train_params={
             "batch_size": args.batch_size,
-            "learning_rate": 1e-4,
-            "weight_decay": 1e-4,
-            "epochs": 20,
+            "devices": args.devices,
+            "num_workers": args.batch_size,
+            "learning_rate": args.learning_rate,
+            "max_epochs": args.max_epochs,
+            "output_dir": args.output_dir,
+            "checkpoint": True,
+        },
+        scheduler_params={
+            # "scheduler": "cosine",
+            # "T_max": 10,
+            # "eta_min": 1e-6,
         },
     )
 
-    # model = epifold.lighting.EpiFoldLightning(
-    #     seq_len=args.span_size, chunk_size=args.resolution
-    # )
-    print(lighting_model)
-
-    logger = pl.loggers.CSVLogger(
-        name=datetime.now().strftime("%Y_%d_%m_%H_%M"), save_dir=args.output_dir
-    )
-
-    trainer = pl.Trainer(
-        devices=[0],
-        max_epochs=20,
-        logger=logger,
-        callbacks=[
-            pl.callbacks.ModelCheckpoint(
-                dirpath=args.output_dir,
-                filename="model",
-                monitor="val_loss",
-                save_last=True,
-                save_on_train_epoch_end=True,
-                mode="min",
-            )
-        ],
-    )
-    torch.set_float32_matmul_precision("medium")
-    trainer.fit(lighting_model, train_loader, val_loader)
-
-    # train the model
-    # model = epifold.model.models.EpiFoldModel(
-    #     seq_len=args.span_size, chunk_size=args.resolution
-    # )
-    # loss function
-    # criterion = torch.nn.MSELoss()
-    # optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
-    # device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    # model.to(device)
-    # import tqdm
-
-    # for epoch in range(20):
-    #     model.train()
-    #     for i, (inputs, targets) in tqdm.tqdm(enumerate(train_loader)):
-    #         inputs = inputs.to(device)
-    #         targets = targets.to(device)
-    # optimizer.zero_grad()
-    # outputs = model(inputs)
-    # loss = criterion(outputs, targets)
-    # loss.backward()
-    # optimizer.step()
-    #         targets = targets.to(device)
-    #         optimizer.zero_grad()
-    #         outputs = model(inputs)
-    #         loss = criterion(outputs, targets)
-    #         loss.backward()
-    #         optimizer.step()
-    #     print(f"epoch: {epoch}, loss: {loss.item()}")
+    trainer = lighting_model.train_on_dataset(train_ds, val_ds)
