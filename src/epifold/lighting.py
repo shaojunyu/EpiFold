@@ -1,23 +1,32 @@
 import pytorch_lightning as pl
 import torch
-from typing import Dict
 from .model.models import EpiFoldModel
-
-default_train_params = {
-    "lr": 1e-4,
-    "optimizer": "adam",
-    "batch_size": 2,
-    "num_workers": 8,
-    "devices": "cpu",
-    "logger": None,
-    "save_dir": ".",
-    "max_epochs": 20,
-    "checkpoint": True,
-}
+from torch.utils.data import DataLoader
+from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping
+from pytorch_lightning.loggers import CSVLogger
+from datetime import datetime
 
 
 class EpiFoldLightning(pl.LightningModule):
-    def __init__(self, model_params: dict, train_params: dict):
+    def __init__(
+        self,
+        data_params: dict = {},
+        model_params: dict = {},
+        train_params: dict = {
+            "lr": 1e-3,
+            "optimizer": "adam",
+            "batch_size": 2,
+            "num_workers": 8,
+            "devices": [0],
+            "max_epochs": 20,
+            "checkpoint": True,
+        },
+        scheduler_params: dict = {
+            "scheduler": "cosine",
+            "T_max": 10,
+            "eta_min": 1e-6,
+        },
+    ):
         """
         Lightning module for training EpiFold model
         args:
@@ -34,8 +43,13 @@ class EpiFoldLightning(pl.LightningModule):
                 - checkpoint: save checkpoint
         """
         super().__init__()
+        self.data_params = data_params
         self.model_params = model_params
         self.train_params = train_params
+        self.scheduler_params = scheduler_params
+
+        self.save_hyperparameters()
+
         self.model = EpiFoldModel(**{k: v for k, v in model_params.items()})
         self.loss = torch.nn.MSELoss()
 
@@ -58,16 +72,110 @@ class EpiFoldLightning(pl.LightningModule):
         self.log(
             "val_loss",
             loss,
-            on_step=True,
+            on_step=False,
             on_epoch=True,
             prog_bar=True,
             logger=True,
-            # sync_dist=True,
         )
         return loss
 
     def train_on_dataset(self, train_dataset, val_dataset):
-        pass
+        # Set float32 matmul precision to medium for faster training
+        torch.set_float32_matmul_precision("medium")
+
+        # Checkpointing
+        if self.train_params["checkpoint"] is True:
+            checkpoint_callback = ModelCheckpoint(
+                monitor="val_loss", mode="min", save_last=True
+            )
+        elif isinstance(self.train_params["checkpoint"], dict):
+            checkpoint_callback = ModelCheckpoint(**self.train_params["checkpoint"])
+        else:
+            raise Exception("Checkpoint type must be a bool or dict")
+        callbacks = [checkpoint_callback]
+
+        # Early stopping
+        if "early_stopping" in self.train_params:
+            if self.train_params["early_stopping"] is True:
+                early_stopping = EarlyStopping(
+                    monitor="val_loss",
+                    min_delta=0.00,
+                    patience=self.train_params["patience"],
+                    verbose=False,
+                    mode="min",
+                )
+                callbacks.append(early_stopping)
+
+        # logger
+        # if self.train_params["logger"] is True:
+        logger = CSVLogger(
+            name=datetime.now().strftime("%Y_%m_%d_%H_%M"),
+            save_dir=self.train_params["output_dir"],
+        )
+
+        # Trainer
+        trainer = pl.Trainer(
+            devices=self.train_params["devices"],
+            max_epochs=self.train_params["max_epochs"],
+            # logger=self.train_params["logger"],
+            logger=logger,
+            callbacks=callbacks,
+            accumulate_grad_batches=self.train_params["accumulate_grad_batches"]
+            if "accumulate_grad_batches" in self.train_params
+            else 1,
+        )
+
+        train_loader = DataLoader(
+            train_dataset,
+            batch_size=self.train_params["batch_size"],
+            shuffle=True,
+            pin_memory=True,
+            num_workers=self.train_params["num_workers"],
+            prefetch_factor=1,
+            persistent_workers=True,
+        )
+        val_loader = DataLoader(
+            val_dataset,
+            batch_size=self.train_params["batch_size"],
+            pin_memory=True,
+            num_workers=self.train_params["num_workers"],
+            prefetch_factor=1,
+            persistent_workers=True,
+        )
+        # trainer.fit(self, train_loader, val_loader)
+        trainer.fit(
+            model=self, train_dataloaders=train_loader, val_dataloaders=val_loader
+        )
+        return trainer
+
+    def on_train_batch_start(self, batch, batch_idx):
+        # Log the learning rate at the start of each batch
+        learning_rate = self.optimizers().param_groups[0]["lr"]
+        # refer to the grelu.lightning.LightningModel for the logger
+        self.log("learning_rate", learning_rate, on_epoch=True, on_step=False)
 
     def configure_optimizers(self):
-        return torch.optim.Adam(self.parameters(), lr=1e-4)
+        optimizer = torch.optim.Adam(
+            self.parameters(), lr=self.train_params["learning_rate"]
+        )
+        # add scheduler if specified
+        if len(self.scheduler_params) > 0:
+            if self.scheduler_params["scheduler"] == "cosine":
+                scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+                    T_max=self.scheduler_params["T_max"],
+                    optimizer=optimizer,
+                    eta_min=self.scheduler_params["eta_min"],
+                )
+            elif self.scheduler_params["scheduler"] == "step":
+                scheduler = torch.optim.lr_scheduler.StepLR(
+                    optimizer=optimizer,
+                    step_size=self.scheduler_params["step_size"],
+                    gamma=self.scheduler_params["gamma"],
+                )
+            else:
+                raise NotImplementedError(
+                    f"Scheduler {self.scheduler_params['scheduler']} not implemented"
+                )
+            return {"optimizer": optimizer, "lr_scheduler": scheduler}
+        else:
+            return optimizer
