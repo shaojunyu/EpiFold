@@ -52,6 +52,9 @@ class GenomeInteractionDataset(Dataset):
         self.bigwig_files = bigwig_files
         self.bigwig_signal_max_clip = bigwig_signal_max_clip
 
+        # whether in prediction mode
+        self.prediction_mode = False
+
         self.cool = cooler.Cooler(f"{mcool_file}::resolutions/{resolution}")
         # print(self.cool.info)
 
@@ -94,5 +97,8 @@ class GenomeInteractionDataset(Dataset):
                 bw_signal = np.clip(bw_signal, a_min=None, a_max=self.bw_max_clip)
             bw_signal = torch.tensor(bw_signal, dtype=torch.float32)
             seq = torch.cat([seq, bw_signal], dim=0)
+
+        if self.prediction_mode:
+            return seq
 
         return seq, label
