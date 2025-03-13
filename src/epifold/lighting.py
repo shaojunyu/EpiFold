@@ -1,5 +1,6 @@
 import pytorch_lightning as pl
 import torch
+import numpy
 from .model.models import EpiFoldModel
 from torch.utils.data import DataLoader
 from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping
@@ -148,6 +149,29 @@ class EpiFoldLightning(pl.LightningModule):
             model=self, train_dataloaders=train_loader, val_dataloaders=val_loader
         )
         return trainer
+
+    def predict_on_dataset(
+        self, dataset, batch_size=2, num_workers=8, devices="cpu"
+    ) -> numpy.ndarray:
+        torch.set_float32_matmul_precision("medium")
+        # set dataset to prediction mode
+        prediction_mode = dataset.prediction_mode
+        if dataset.prediction_mode is False:
+            dataset.prediction_mode = True
+        dataloader = DataLoader(
+            dataset,
+            batch_size=batch_size,
+            shuffle=False,
+            num_workers=num_workers,
+        )
+        trainer = pl.Trainer(devices=devices)
+        # predict
+        predictions = (
+            torch.concat(trainer.predict(self, dataloader)).detach().cpu().numpy()
+        )
+        # reset dataset to original mode
+        dataset.prediction_mode = prediction_mode
+        return predictions
 
     def on_train_batch_start(self, batch, batch_idx):
         # Log the learning rate at the start of each batch
