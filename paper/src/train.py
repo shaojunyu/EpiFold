@@ -1,7 +1,9 @@
-import argparse
 import os
-import pandas as pd
 import sys
+import argparse
+import torch
+import pandas as pd
+import numpy as np
 
 # torch.backends.cuda.matmul.allow_tf32 = True
 # torch.backends.cudnn.benchmark = True
@@ -109,7 +111,9 @@ def init_dataset(args: argparse.Namespace) -> dict:
     train = intervals[~intervals["chrom"].isin(val_chroms + test_chroms)].reset_index(
         drop=True
     )
-    # train = train.sample(frac=0.1, random_state=42)
+    # train = train.sample(frac=0.05, random_state=42)
+    # val = val.sample(frac=0.05, random_state=42)
+    # test = test.sample(frac=0.05, random_state=42)
     print(
         f"total intervals: {len(intervals)}, train: {len(train)}, val: {len(val)}, test: {len(test)}"
     )
@@ -177,23 +181,84 @@ if __name__ == "__main__":
         # "bw_max_clip": bw_max_clip,
     }
 
+    model_params = {
+        "input_seq_len": args.window_size,
+        "input_channels": train_ds[0][0].shape[0],
+        "chunk_size": args.resolution,
+        "embedding_dim": 256,
+        "encoder_params": {
+            "n_blocks": 9,
+            "stem_kernel_size": 15,
+            "stem_channels": 64,
+            "channel_init": 64,
+            "kernel_size": 5,
+            "norm": True,
+            "pool_func": "attn",
+            "pool_size": 2,
+            "residual": True,
+        },
+        "transformer_params": {
+            "n_blocks": 1,
+            "n_heads": 8,
+            "n_pos_features": 32,
+            "key_len": 64,
+            "value_len": 64,
+            "pos_dropout": 0.01,
+            "attn_dropout": 0.05,
+            "ff_dropout": 0.05,
+        },
+        "decoder_params": {
+            "n_blocks": 8,
+            "stem_channels": 128,
+            "channel_init": 128,
+            "dilation_mult": 2,
+            "norm": True,
+            "residual": True,
+            "dropout": 0.05,
+        },
+    }
+
+    train_params = {
+        "batch_size": args.batch_size,
+        "devices": args.devices,
+        "num_workers": 16,
+        "learning_rate": args.learning_rate,
+        "max_epochs": args.max_epochs,
+        "output_dir": args.output_dir,
+        "checkpoint": True,
+    }
+
+    scheduler_params = {
+        "scheduler": "cosine",
+        "T_max": 10,
+        "eta_min": 1e-6,
+    }
+
+    # print(data_params, model_params, train_params, scheduler_params)
+
+    # create the model
     lighting_model = epifold.lighting.EpiFoldLightning(
         data_params=data_params,
-        model_params={},
-        train_params={
-            "batch_size": args.batch_size,
-            "devices": args.devices,
-            "num_workers": 16,
-            "learning_rate": args.learning_rate,
-            "max_epochs": args.max_epochs,
-            "output_dir": args.output_dir,
-            "checkpoint": True,
-        },
-        scheduler_params={
-            "scheduler": "cosine",
-            "T_max": 10,
-            "eta_min": 1e-6,
-        },
+        model_params=model_params,
+        train_params=train_params,
+        scheduler_params=scheduler_params,
     )
 
+    # train the model
     trainer = lighting_model.train_on_dataset(train_ds, val_ds)
+
+    # best model
+    best_checkpoint = trainer.checkpoint_callback.best_model_path
+    # best_checkpoint = "tmp/2025_03_12_20_28/version_0/checkpoints/epoch=3-step=212.ckpt"
+    print(best_checkpoint)
+    model = epifold.lighting.EpiFoldLightning.load_from_checkpoint(best_checkpoint)
+    model.eval()
+
+    preds = lighting_model.predict_on_dataset(test_ds, devices=[0])
+    print(preds)
+    # save the predictions
+    np.save(os.path.join(args.output_dir, "preds.npy"), preds)
+
+    # get the test output
+    y = torch.stack([x[1] for x in test_ds]).detach().cpu().numpy()
+    np.save(os.path.join(args.output_dir, "y.npy"), y)
