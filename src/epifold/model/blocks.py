@@ -66,7 +66,7 @@ class Conv1dTower(grelu.model.blocks.ConvTower):
                 stride=old_layer.stride,
                 padding=old_layer.padding,
                 dilation=old_layer.dilation,
-                bias=old_layer.bias,
+                bias=old_layer.bias is not None,
             )
             # transfer the weights from the old conv layer to the new conv layer
             # only transfer the weights for the first 4 channels
