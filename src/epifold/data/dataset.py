@@ -12,6 +12,7 @@ import torch
 # TODO: data augmentation
 # TODO: process multiple bigwig files
 # TODO: hic data normalization
+# TODO: bigwig_signal_max_clip for multiple bigwig files
 class GenomeInteractionDataset(Dataset):
     """
     A dataset class for multi-omics data.
@@ -93,8 +94,10 @@ class GenomeInteractionDataset(Dataset):
             bw_signal = grelu.io.bigwig.read_bigwig(
                 df, self.bigwig_files, aggfunc=None
             )[0]
-            if self.bw_max_clip is not None:
-                bw_signal = np.clip(bw_signal, a_min=None, a_max=self.bw_max_clip)
+            if self.bigwig_signal_max_clip is not None:
+                bw_signal = np.clip(
+                    bw_signal, a_min=None, a_max=self.bigwig_signal_max_clip
+                )
             bw_signal = torch.tensor(bw_signal, dtype=torch.float32)
             seq = torch.cat([seq, bw_signal], dim=0)
 
