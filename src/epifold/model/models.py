@@ -78,9 +78,9 @@ class EpiFoldModel(nn.Module):
 
         # decoder
         decoder_params["in_channels"] = embedding_dim * 2
-        decoder_tower = Conv2dTower(**decoder_params)
-        decoder_head = nn.Conv2d(decoder_tower.out_channels, 1, kernel_size=1)
-        self.decoder = nn.Sequential(decoder_tower, decoder_head)
+        self.decoder_tower = Conv2dTower(**decoder_params)
+        self.decoder_head = nn.Conv2d(self.decoder_tower.out_channels, 1, kernel_size=1)
+        self.decoder = nn.Sequential(self.decoder_tower, self.decoder_head)
 
     def forward(self, x) -> torch.Tensor:
         batch_size, _, length = x.shape  # (B, C, L)
