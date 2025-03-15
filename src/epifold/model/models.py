@@ -47,7 +47,7 @@ class EpiFoldModel(nn.Module):
             "ff_dropout": 0.05,
         },
         decoder_params: dict = {
-            "n_blocks": 8,
+            "n_blocks": 6,
             "stem_channels": 128,
             "channel_init": 128,
             "dilation_mult": 2,
@@ -81,10 +81,6 @@ class EpiFoldModel(nn.Module):
         decoder_tower = Conv2dTower(**decoder_params)
         decoder_head = nn.Conv2d(decoder_tower.out_channels, 1, kernel_size=1)
         self.decoder = nn.Sequential(decoder_tower, decoder_head)
-
-        print(f"encoder receptive field: {self.seq_encoder.receptive_field}")
-        print(f"decoder receptive field: {decoder_tower.receptive_field}")
-        print(f"embedding length for each chunk: {self.fc1.in_features}")
 
     def forward(self, x) -> torch.Tensor:
         batch_size, _, length = x.shape  # (B, C, L)
