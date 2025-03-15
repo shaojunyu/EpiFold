@@ -5,7 +5,6 @@ from .model.models import EpiFoldModel
 from torch.utils.data import DataLoader
 from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping
 from pytorch_lightning.loggers import CSVLogger
-from datetime import datetime
 
 
 class EpiFoldLightning(pl.LightningModule):
@@ -60,7 +59,7 @@ class EpiFoldLightning(pl.LightningModule):
     def training_step(self, batch, batch_idx):
         x, y = batch
         y_hat = self.forward(x)
-        loss = torch.nn.functional.mse_loss(y_hat, y)
+        loss = self.loss(y_hat, y)
         self.log(
             "train_loss",
             loss,
@@ -117,8 +116,10 @@ class EpiFoldLightning(pl.LightningModule):
         # logger
         # if self.train_params["logger"] is True:
         logger = CSVLogger(
-            name=datetime.now().strftime("%Y_%m_%d_%H_%M"),
             save_dir=self.train_params["output_dir"],
+            # name="",
+            version="",
+            # name=datetime.now().strftime("%Y_%m_%d_%H_%M"),
         )
 
         # Trainer
@@ -151,7 +152,6 @@ class EpiFoldLightning(pl.LightningModule):
             prefetch_factor=1,
             persistent_workers=True,
         )
-        # trainer.fit(self, train_loader, val_loader)
         trainer.fit(
             model=self, train_dataloaders=train_loader, val_dataloaders=val_loader
         )
