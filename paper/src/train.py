@@ -81,9 +81,9 @@ def init_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--devices",
-        type=list,
-        default=[0, 1],
-        help="list of devices to use",
+        type=str,
+        default="0,1",
+        help="list of devices to use; auto means use all available devices",
     )
     parser.add_argument(
         "--learning_rate",
@@ -111,8 +111,8 @@ def init_dataset(args: argparse.Namespace) -> dict:
     train = intervals[~intervals["chrom"].isin(val_chroms + test_chroms)].reset_index(
         drop=True
     )
-    # train = train.sample(frac=0.05, random_state=42)
-    # val = val.sample(frac=0.05, random_state=42)
+    # train = train.sample(frac=0.1, random_state=42)
+    # val = val.sample(frac=0.1, random_state=42)
     # test = test.sample(frac=0.05, random_state=42)
     print(
         f"total intervals: {len(intervals)}, train: {len(train)}, val: {len(val)}, test: {len(test)}"
@@ -163,6 +163,12 @@ if __name__ == "__main__":
         test_chroms,
     ) = init_dataset(args=args)
 
+    # get the devices
+    if args.devices == "auto":
+        args.devices = list(range(torch.cuda.device_count()))
+    else:
+        devices = [int(x) for x in args.devices.replace(" ", "").split(",")]
+
     # make output directory
     os.makedirs(args.output_dir, exist_ok=True)
 
@@ -208,7 +214,7 @@ if __name__ == "__main__":
             "ff_dropout": 0.05,
         },
         "decoder_params": {
-            "n_blocks": 8,
+            "n_blocks": 6,
             "stem_channels": 128,
             "channel_init": 128,
             "dilation_mult": 2,
@@ -220,7 +226,7 @@ if __name__ == "__main__":
 
     train_params = {
         "batch_size": args.batch_size,
-        "devices": args.devices,
+        "devices": devices,
         "num_workers": 16,
         "learning_rate": args.learning_rate,
         "max_epochs": args.max_epochs,
@@ -243,6 +249,7 @@ if __name__ == "__main__":
         train_params=train_params,
         scheduler_params=scheduler_params,
     )
+    print(lighting_model)
 
     # train the model
     trainer = lighting_model.train_on_dataset(train_ds, val_ds)
@@ -255,10 +262,16 @@ if __name__ == "__main__":
     model.eval()
 
     preds = lighting_model.predict_on_dataset(test_ds, devices=[0])
-    print(preds)
+    # print(preds)
     # save the predictions
     np.save(os.path.join(args.output_dir, "preds.npy"), preds)
 
     # get the test output
     y = torch.stack([x[1] for x in test_ds]).detach().cpu().numpy()
     np.save(os.path.join(args.output_dir, "y.npy"), y)
+
+    # save dataset
+    train.to_csv(os.path.join(args.output_dir, "train.csv"), index=False)
+    val.to_csv(os.path.join(args.output_dir, "val.csv"), index=False)
+    test.to_csv(os.path.join(args.output_dir, "test.csv"), index=False)
+    print("done")
