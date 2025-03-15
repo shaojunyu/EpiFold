@@ -62,7 +62,13 @@ class EpiFoldLightning(pl.LightningModule):
         y_hat = self.forward(x)
         loss = torch.nn.functional.mse_loss(y_hat, y)
         self.log(
-            "train_loss", loss, on_step=True, on_epoch=True, prog_bar=True, logger=True
+            "train_loss",
+            loss,
+            on_step=True,
+            on_epoch=True,
+            prog_bar=True,
+            logger=True,
+            sync_dist=True,
         )
         return loss
 
@@ -118,6 +124,7 @@ class EpiFoldLightning(pl.LightningModule):
         # Trainer
         trainer = pl.Trainer(
             devices=self.train_params["devices"],
+            # precision="bf16",
             max_epochs=self.train_params["max_epochs"],
             # logger=self.train_params["logger"],
             logger=logger,
@@ -178,7 +185,12 @@ class EpiFoldLightning(pl.LightningModule):
         learning_rate = self.optimizers().param_groups[0]["lr"]
         # refer to the grelu.lightning.LightningModel for the logger
         self.log(
-            "learning_rate", learning_rate, on_epoch=True, on_step=False, logger=True
+            "learning_rate",
+            learning_rate,
+            on_epoch=True,
+            on_step=False,
+            logger=True,
+            sync_dist=True,
         )
 
     def configure_optimizers(self):
