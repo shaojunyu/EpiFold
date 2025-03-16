@@ -1,9 +1,13 @@
 import os
 import sys
 import argparse
+import yaml
+import logging
 import torch
+import pytorch_lightning as pl
 import pandas as pd
 import numpy as np
+from datetime import datetime
 
 # torch.backends.cuda.matmul.allow_tf32 = True
 # torch.backends.cudnn.benchmark = True
@@ -19,6 +23,12 @@ import epifold.lighting
 
 def init_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--train_config",
+        type=str,
+        help="path to the training config file; if provided, other arguments will be ignored",
+        required=False,
+    )
     parser.add_argument(
         "--intervals_file",
         type=str,
@@ -82,8 +92,8 @@ def init_args() -> argparse.Namespace:
     parser.add_argument(
         "--devices",
         type=str,
-        default="0,1",
-        help="list of devices to use; auto means use all available devices",
+        default="auto",
+        help="list of devices (0,1) to use; auto means use all available devices",
     )
     parser.add_argument(
         "--learning_rate",
@@ -111,12 +121,9 @@ def init_dataset(args: argparse.Namespace) -> dict:
     train = intervals[~intervals["chrom"].isin(val_chroms + test_chroms)].reset_index(
         drop=True
     )
-    # train = train.sample(frac=0.1, random_state=42)
-    # val = val.sample(frac=0.1, random_state=42)
-    # test = test.sample(frac=0.05, random_state=42)
-    print(
-        f"total intervals: {len(intervals)}, train: {len(train)}, val: {len(val)}, test: {len(test)}"
-    )
+    train = train.sample(frac=0.1, random_state=42)
+    val = val.sample(frac=0.1, random_state=42)
+    test = test.sample(frac=0.05, random_state=42)
 
     train_ds = epifold.data.dataset.GenomeInteractionDataset(
         intervals=train,
@@ -150,8 +157,31 @@ def init_dataset(args: argparse.Namespace) -> dict:
     return (train, val, test, train_ds, val_ds, test_ds, val_chroms, test_chroms)
 
 
-if __name__ == "__main__":
+def main():
+    # init args
     args = init_args()
+    # make output directory
+    os.makedirs(args.output_dir, exist_ok=True)
+
+    # get the local rank, used for distributed training
+    local_rank = int(os.environ.get("LOCAL_RANK", 0))
+
+    # create a logger, only for the main process
+    logger = logging.getLogger(__name__)
+    logger.setLevel(logging.INFO)
+    formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
+    if local_rank == 0:
+        file_handler = logging.FileHandler(os.path.join(args.output_dir, "train.log"))
+        file_handler.setFormatter(formatter)
+        logger.addHandler(file_handler)
+    else:
+        # add a null handler to avoid errors in other processes
+        logger.addHandler(logging.NullHandler())
+
+    logger.info("Started")
+    logger.info("Starting training with args: %s", args)
+
+    # init datasets
     (
         train,
         val,
@@ -165,12 +195,10 @@ if __name__ == "__main__":
 
     # get the devices
     if args.devices == "auto":
-        args.devices = list(range(torch.cuda.device_count()))
+        devices = list(range(torch.cuda.device_count()))
     else:
         devices = [int(x) for x in args.devices.replace(" ", "").split(",")]
-
-    # make output directory
-    os.makedirs(args.output_dir, exist_ok=True)
+    logger.info("Using devices: %s", devices)
 
     data_params = {
         "mcool_file": args.mcool_file,
@@ -240,8 +268,6 @@ if __name__ == "__main__":
         "eta_min": 1e-6,
     }
 
-    # print(data_params, model_params, train_params, scheduler_params)
-
     # create the model
     lighting_model = epifold.lighting.EpiFoldLightning(
         data_params=data_params,
@@ -249,29 +275,61 @@ if __name__ == "__main__":
         train_params=train_params,
         scheduler_params=scheduler_params,
     )
-    print(lighting_model)
 
     # train the model
+    logger.info("Starting training")
     trainer = lighting_model.train_on_dataset(train_ds, val_ds)
+    logger.info("Finished training")
 
     # best model
     best_checkpoint = trainer.checkpoint_callback.best_model_path
-    # best_checkpoint = "tmp/2025_03_12_20_28/version_0/checkpoints/epoch=3-step=212.ckpt"
-    print(best_checkpoint)
+    # best_checkpoint = (
+    #     "tmp/experiment/DLD1_Seq_H3K27me3_11/lightning_logs/checkpoints/last.ckpt"
+    # )
+    logger.info("Best model: %s", best_checkpoint)
     model = epifold.lighting.EpiFoldLightning.load_from_checkpoint(best_checkpoint)
     model.eval()
 
+    # predict on the test set
     preds = lighting_model.predict_on_dataset(test_ds, devices=[0])
-    # print(preds)
+
     # save the predictions
     np.save(os.path.join(args.output_dir, "preds.npy"), preds)
 
     # get the test output
     y = torch.stack([x[1] for x in test_ds]).detach().cpu().numpy()
-    np.save(os.path.join(args.output_dir, "y.npy"), y)
+    # MSE Loss
+    test_loss = np.mean((preds - y) ** 2)
+    logger.info("Test loss: %s", test_loss)
+    # np.save(os.path.join(args.output_dir, "y.npy"), y)
 
-    # save dataset
-    train.to_csv(os.path.join(args.output_dir, "train.csv"), index=False)
-    val.to_csv(os.path.join(args.output_dir, "val.csv"), index=False)
-    test.to_csv(os.path.join(args.output_dir, "test.csv"), index=False)
-    print("done")
+    # save dataset for future use
+    train.to_csv(
+        os.path.join(args.output_dir, "train.csv.gz"), index=False, compression="gzip"
+    )
+    val.to_csv(
+        os.path.join(args.output_dir, "val.csv.gz"), index=False, compression="gzip"
+    )
+    test.to_csv(
+        os.path.join(args.output_dir, "test.csv.gz"), index=False, compression="gzip"
+    )
+
+    # print model
+    logger.info("Finished")
+    logger.info("Model summary:")
+    logger.info(pl.utilities.model_summary.ModelSummary(lighting_model))
+
+    logger.info(
+        f"Encoder receptive field: {lighting_model.model.seq_encoder.receptive_field}"
+    )
+    logger.info(
+        f"Decoder receptive field: {lighting_model.model.decoder_tower.receptive_field}"
+    )
+    logger.info(
+        f"Embedding length for each chunk: {lighting_model.model.fc1.in_features}"
+    )
+    logger.info(lighting_model)
+
+
+if __name__ == "__main__":
+    main()
