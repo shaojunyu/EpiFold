@@ -33,6 +33,6 @@ python paper/src/train.py \
 python paper/src/train.py \
     --intervals_file paper/data/processed/DLD1_HiChIP_H3K27me3/intervals.csv \
     --mcool_file paper/data/DLD1/DLD1-H3K27me3_231108.mcool \
-    --bw_files paper/data/DLD1/DLD1-H3K27me3_220204.cpm.bw \
+    --bw_files paper/data/DLD1/DLD1-H3K27me3_231108.cpm.bw \
     --output_dir tmp/experiment/DLD1_Seq_H3K27me3
 ```
