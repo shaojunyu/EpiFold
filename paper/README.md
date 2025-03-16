@@ -4,35 +4,35 @@
 In this step, we generate a dataframe containing all the genomic intervals that we will use to train and test the model. This dataframe will contain the following columns: chrom, start, end; This main objective of this step is to generate valid genomic intervals that have sufficient HiC contact information.
 
 ```bash
-python src/preprocess.py \
-    --mcool_file data/DLD1/DLD1_230801.mcool \
-    --resolution 5000 \
-    --balance False \
-    --genome hg38 \
-    --span_size 4_000_000 \
-    --step_size 100_000 \
-    --diag_zero_rate 0.1 \
-    --output_dir data/precessed/DLD1
+# H3K27ac data preparation
+python paper/src/preprocess.py --mcool_file paper/data/DLD1/DLD1-H3K27ac_231113.mcool --output_dir paper/data/processed/DLD1_HiChIP_H3K27ac --step_size 5_000_00
 
-head -n 5 data/precessed/DLD1/intervals.csv
+# H3K27me3 data preparation
+python paper/src/preprocess.py --mcool_file paper/data/DLD1/DLD1-H3K27me3_231108.mcool --output_dir paper/data/processed/DLD1_HiChIP_H3K27me3 --step_size 5_000_00
+
+head -n 5 paper/data/processed/DLD1_HiChIP_H3K27ac/intervals.csv
 # chrom,start,end,diag_zero_rate
-# chr1,500000,4500000,0.08625
-# chr1,600000,4600000,0.06375
-# chr1,700000,4700000,0.04125
-# chr1,800000,4800000,0.025
+# chr1,500000,4500000,0.0925
+# chr1,1000000,5000000,0.025
+# chr1,1500000,5500000,0.025
+# chr1,2000000,6000000,0.0225
 ```
 
 ## Step 2 - train the model
 In this step, we train the model using the training data generated in the previous step.
 ```bash
-python src/train.py \
-    --intervals_file data/precessed/DLD1/intervals.csv \
-    --mcool_file data/DLD1/DLD1_230801.mcool \
-    --resolution 5000 \
-    --balance False \
-    --genome hg38 \
-    --span_size 4_000_000 \
-    --step_size 100_000 \
-    --intervals_file data/precessed/DLD1/intervals.csv \
-    --output_dir experiments/DLD1
+# H3K27ac model
+python paper/src/train.py \
+    --intervals_file paper/data/processed/DLD1_HiChIP_H3K27ac/intervals.csv \
+    --mcool_file paper/data/DLD1/DLD1-H3K27ac_231113.mcool \
+    --bw_files paper/data/DLD1/DLD1-H3K27ac_220204.cpm.bw \
+    --output_dir tmp/experiment/DLD1_Seq_H3K27ac
+
+
+# H3K27me3 model
+python paper/src/train.py \
+    --intervals_file paper/data/processed/DLD1_HiChIP_H3K27me3/intervals.csv \
+    --mcool_file paper/data/DLD1/DLD1-H3K27me3_231108.mcool \
+    --bw_files paper/data/DLD1/DLD1-H3K27me3_220204.cpm.bw \
+    --output_dir tmp/experiment/DLD1_Seq_H3K27me3
 ```
