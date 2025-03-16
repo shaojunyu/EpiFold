@@ -265,7 +265,7 @@ def main():
     scheduler_params = {
         "scheduler": "cosine",
         "T_max": 10,
-        "eta_min": 1e-6,
+        "eta_min": 1e-5,
     }
 
     # create the model
