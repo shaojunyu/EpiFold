@@ -21,3 +21,7 @@ python3 -c "import torch; print(torch.version.cuda)"
 
 # Authors
 - Shaojun Yu (shaojun.yu@northwestern.edu)
+
+## TODO
+- [ ] bf16/float16 support
+- [ ] decoder, final dilation (16, 32, 64)?
