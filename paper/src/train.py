@@ -164,12 +164,6 @@ def main():
     # make output directory
     os.makedirs(args.output_dir, exist_ok=True)
 
-    # check if the output directory is empty
-    if os.listdir(args.output_dir):
-        raise ValueError(
-            f"Output directory {args.output_dir} is not empty. Please remove the contents or use a different directory."
-        )
-
     # get the local rank, used for distributed training
     local_rank = int(os.environ.get("LOCAL_RANK", 0))
 
