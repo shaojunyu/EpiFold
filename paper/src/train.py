@@ -296,54 +296,55 @@ def main():
     trainer = lighting_model.train_on_dataset(train_ds, val_ds)
     logger.info("Finished training")
 
-    # best model
-    best_checkpoint = trainer.checkpoint_callback.best_model_path
-    # best_checkpoint = (
-    #     "tmp/experiment/DLD1_Seq_H3K27me3_11/lightning_logs/checkpoints/last.ckpt"
-    # )
-    logger.info("Best model: %s", best_checkpoint)
-    model = epifold.lighting.EpiFoldLightning.load_from_checkpoint(best_checkpoint)
-    model.eval()
+    # predict only on the main process
+    if local_rank == 0:
+        # best model
+        best_checkpoint = trainer.checkpoint_callback.best_model_path
+        # best_checkpoint = (
+        #     "tmp/experiment/DLD1_Seq_H3K27ac_2/lightning_logs/checkpoints/epoch=30-step=16182.ckpt"
+        # )
+        logger.info("Best model: %s", best_checkpoint)
+        model = epifold.lighting.EpiFoldLightning.load_from_checkpoint(best_checkpoint)
+        model.eval()
+        # predict on the test set
+        preds = lighting_model.predict_on_dataset(test_ds, devices=[devices[0]] if len(devices) > 0 else "cpu")
 
-    # predict on the test set
-    preds = lighting_model.predict_on_dataset(test_ds, devices=[0])
+        # save the predictions
+        np.save(os.path.join(args.output_dir, "preds.npy"), preds)
 
-    # save the predictions
-    np.save(os.path.join(args.output_dir, "preds.npy"), preds)
+        # get the test output
+        y = torch.stack([x[1] for x in test_ds]).detach().cpu().numpy()
+        # MSE Loss
+        test_loss = np.mean((preds - y) ** 2)
+        logger.info("Test loss: %s", test_loss)
+        # np.save(os.path.join(args.output_dir, "y.npy"), y)
 
-    # get the test output
-    y = torch.stack([x[1] for x in test_ds]).detach().cpu().numpy()
-    # MSE Loss
-    test_loss = np.mean((preds - y) ** 2)
-    logger.info("Test loss: %s", test_loss)
-    # np.save(os.path.join(args.output_dir, "y.npy"), y)
+        # save dataset for future use
+        train.to_csv(
+            os.path.join(args.output_dir, "train.csv.gz"), index=False, compression="gzip"
+        )
+        val.to_csv(
+            os.path.join(args.output_dir, "val.csv.gz"), index=False, compression="gzip"
+        )
+        test.to_csv(
+            os.path.join(args.output_dir, "test.csv.gz"), index=False, compression="gzip"
+        )
 
-    # save dataset for future use
-    train.to_csv(
-        os.path.join(args.output_dir, "train.csv.gz"), index=False, compression="gzip"
-    )
-    val.to_csv(
-        os.path.join(args.output_dir, "val.csv.gz"), index=False, compression="gzip"
-    )
-    test.to_csv(
-        os.path.join(args.output_dir, "test.csv.gz"), index=False, compression="gzip"
-    )
+        # print model
+        logger.info("Finished")
+        logger.info("Model summary:")
+        logger.info(pl.utilities.model_summary.ModelSummary(lighting_model))
 
-    # print model
-    logger.info("Finished")
-    logger.info("Model summary:")
-    logger.info(pl.utilities.model_summary.ModelSummary(lighting_model))
-
-    logger.info(
-        f"Encoder receptive field: {lighting_model.model.seq_encoder.receptive_field}"
-    )
-    logger.info(
-        f"Decoder receptive field: {lighting_model.model.decoder_tower.receptive_field}"
-    )
-    logger.info(
-        f"Embedding length for each chunk: {lighting_model.model.fc1.in_features}"
-    )
-    logger.info(lighting_model)
+        logger.info(
+            f"Encoder receptive field: {lighting_model.model.seq_encoder.receptive_field}"
+        )
+        logger.info(
+            f"Decoder receptive field: {lighting_model.model.decoder_tower.receptive_field}"
+        )
+        logger.info(
+            f"Embedding length for each chunk: {lighting_model.model.fc1.in_features}"
+        )
+        logger.info(lighting_model)
 
 
 if __name__ == "__main__":
