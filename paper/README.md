@@ -22,6 +22,7 @@ In this step, we train the model using the training data generated in the previo
 ```bash
 # H3K27ac model
 python paper/src/train.py \
+    --model_params paper/src/model_config.yaml \
     --intervals_file paper/data/processed/DLD1_HiChIP_H3K27ac/intervals.csv \
     --mcool_file paper/data/hichip/cool/DLD1-H3K27ac_231113.mcool \
     --bw_files paper/data/chipseq/bigwig/DLD1-H3K27ac_220204.cpm.bw \
@@ -30,6 +31,7 @@ python paper/src/train.py \
 
 # H3K27me3 model
 python paper/src/train.py \
+    --model_params paper/src/model_config.yaml \
     --intervals_file paper/data/processed/DLD1_HiChIP_H3K27me3/intervals.csv \
     --mcool_file paper/data/hichip/cool/DLD1-H3K27me3_231108.mcool \
     --bw_files paper/data/chipseq/bigwig/DLD1-H3K27me3_220204.cpm.bw \
