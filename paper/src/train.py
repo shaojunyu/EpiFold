@@ -7,7 +7,6 @@ import torch
 import pytorch_lightning as pl
 import pandas as pd
 import numpy as np
-from datetime import datetime
 
 # torch.backends.cuda.matmul.allow_tf32 = True
 # torch.backends.cudnn.benchmark = True
@@ -24,9 +23,9 @@ import epifold.lighting
 def init_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--train_config",
+        "--model_params",
         type=str,
-        help="path to the training config file; if provided, other arguments will be ignored",
+        help="path to the model params file. If provided, it will override the default model params",
         required=False,
     )
     parser.add_argument(
@@ -104,7 +103,7 @@ def init_args() -> argparse.Namespace:
     parser.add_argument(
         "--max_epochs",
         type=int,
-        default=40,
+        default=60,
         help="maximum number of epochs",
     )
     return parser.parse_args()
@@ -121,9 +120,11 @@ def init_dataset(args: argparse.Namespace) -> dict:
     train = intervals[~intervals["chrom"].isin(val_chroms + test_chroms)].reset_index(
         drop=True
     )
-    train = train.sample(frac=0.1, random_state=42)
-    val = val.sample(frac=0.1, random_state=42)
-    test = test.sample(frac=0.05, random_state=42)
+
+    # for debugging
+    # train = train.sample(frac=0.1, random_state=42)
+    # val = val.sample(frac=0.1, random_state=42)
+    # test = test.sample(frac=0.05, random_state=42)
 
     train_ds = epifold.data.dataset.GenomeInteractionDataset(
         intervals=train,
@@ -163,6 +164,12 @@ def main():
     # make output directory
     os.makedirs(args.output_dir, exist_ok=True)
 
+    # check if the output directory is empty
+    if os.listdir(args.output_dir):
+        raise ValueError(
+            f"Output directory {args.output_dir} is not empty. Please remove the contents or use a different directory."
+        )
+
     # get the local rank, used for distributed training
     local_rank = int(os.environ.get("LOCAL_RANK", 0))
 
@@ -192,6 +199,9 @@ def main():
         val_chroms,
         test_chroms,
     ) = init_dataset(args=args)
+    logger.info(
+        f"Train size: {len(train)}, Val size: {len(val)}, Test size: {len(test)}"
+    )
 
     # get the devices
     if args.devices == "auto":
@@ -214,6 +224,13 @@ def main():
         "test_chroms": test_chroms,
         # "bw_max_clip": bw_max_clip,
     }
+
+    # load model params from file if provided
+    if args.model_params:
+        with open(args.model_params, "r") as f:
+            user_model_params = yaml.safe_load(f)
+    else:
+        user_model_params = {}
 
     model_params = {
         "input_seq_len": args.window_size,
@@ -251,6 +268,9 @@ def main():
             "dropout": 0.05,
         },
     }
+
+    # override model params with user provided params
+    model_params.update(user_model_params)
 
     train_params = {
         "batch_size": args.batch_size,
