@@ -122,7 +122,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
     )
 
     # for debugging
-    # train = train.sample(frac=0.1, random_state=42)
+    # train = train.sample(frac=0.2, random_state=42)
     # val = val.sample(frac=0.1, random_state=42)
     # test = test.sample(frac=0.05, random_state=42)
 
@@ -282,6 +282,7 @@ def main():
         "T_max": 10,
         "eta_min": 1e-5,
     }
+    # scheduler_params = {}
 
     # create the model
     lighting_model = epifold.lighting.EpiFoldLightning(
