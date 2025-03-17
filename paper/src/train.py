@@ -103,7 +103,7 @@ def init_args() -> argparse.Namespace:
     parser.add_argument(
         "--max_epochs",
         type=int,
-        default=60,
+        default=40,
         help="maximum number of epochs",
     )
     return parser.parse_args()
@@ -290,6 +290,18 @@ def main():
         train_params=train_params,
         scheduler_params=scheduler_params,
     )
+    logger.info(
+        f"Encoder receptive field: {lighting_model.model.seq_encoder.receptive_field}"
+    )
+    logger.info(
+        f"Decoder receptive field: {lighting_model.model.decoder.tower.receptive_field}"
+    )
+    logger.info(
+        f"Embedding length for each chunk: {lighting_model.model.fc1.in_features}"
+    )
+    # write model to a text file
+    with open(os.path.join(args.output_dir, "model.txt"), "w") as f:
+        f.write(str(lighting_model))
 
     # train the model
     logger.info("Starting training")
@@ -307,7 +319,9 @@ def main():
         model = epifold.lighting.EpiFoldLightning.load_from_checkpoint(best_checkpoint)
         model.eval()
         # predict on the test set
-        preds = lighting_model.predict_on_dataset(test_ds, devices=[devices[0]] if len(devices) > 0 else "cpu")
+        preds = lighting_model.predict_on_dataset(
+            test_ds, devices=[devices[0]] if len(devices) > 0 else "cpu"
+        )
 
         # save the predictions
         np.save(os.path.join(args.output_dir, "preds.npy"), preds)
@@ -321,13 +335,17 @@ def main():
 
         # save dataset for future use
         train.to_csv(
-            os.path.join(args.output_dir, "train.csv.gz"), index=False, compression="gzip"
+            os.path.join(args.output_dir, "train.csv.gz"),
+            index=False,
+            compression="gzip",
         )
         val.to_csv(
             os.path.join(args.output_dir, "val.csv.gz"), index=False, compression="gzip"
         )
         test.to_csv(
-            os.path.join(args.output_dir, "test.csv.gz"), index=False, compression="gzip"
+            os.path.join(args.output_dir, "test.csv.gz"),
+            index=False,
+            compression="gzip",
         )
 
         # print model
@@ -339,7 +357,7 @@ def main():
             f"Encoder receptive field: {lighting_model.model.seq_encoder.receptive_field}"
         )
         logger.info(
-            f"Decoder receptive field: {lighting_model.model.decoder_tower.receptive_field}"
+            f"Decoder receptive field: {lighting_model.model.decoder.tower.receptive_field}"
         )
         logger.info(
             f"Embedding length for each chunk: {lighting_model.model.fc1.in_features}"
