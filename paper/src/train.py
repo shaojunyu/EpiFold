@@ -206,6 +206,7 @@ def main():
 
     data_params = {
         "mcool_file": args.mcool_file,
+        "balance": args.balance,
         "window_size": args.window_size,
         "bw_files": args.bw_files,
         "genome": args.genome,
