@@ -1,5 +1,6 @@
 import torch
 import torch.nn as nn
+from collections import OrderedDict
 from einops import rearrange
 from .blocks import Conv2dTower, Conv1dTower
 import grelu.model.blocks
@@ -78,9 +79,11 @@ class EpiFoldModel(nn.Module):
 
         # decoder
         decoder_params["in_channels"] = embedding_dim * 2
-        self.decoder_tower = Conv2dTower(**decoder_params)
-        self.decoder_head = nn.Conv2d(self.decoder_tower.out_channels, 1, kernel_size=1)
-        self.decoder = nn.Sequential(self.decoder_tower, self.decoder_head)
+        decoder_tower = Conv2dTower(**decoder_params)
+        decoder_head = nn.Conv2d(decoder_tower.out_channels, 1, kernel_size=1)
+        self.decoder = nn.Sequential(
+            OrderedDict([("tower", decoder_tower), ("head", decoder_head)])
+        )
 
     def forward(self, x) -> torch.Tensor:
         batch_size, _, length = x.shape  # (B, C, L)
