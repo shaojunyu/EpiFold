@@ -290,15 +290,7 @@ def main():
         train_params=train_params,
         scheduler_params=scheduler_params,
     )
-    logger.info(
-        f"Encoder receptive field: {lighting_model.model.seq_encoder.receptive_field}"
-    )
-    logger.info(
-        f"Decoder receptive field: {lighting_model.model.decoder.tower.receptive_field}"
-    )
-    logger.info(
-        f"Embedding length for each chunk: {lighting_model.model.fc1.in_features}"
-    )
+
     # write model to a text file
     with open(os.path.join(args.output_dir, "model.txt"), "w") as f:
         f.write(str(lighting_model))
