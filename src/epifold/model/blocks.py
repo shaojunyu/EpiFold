@@ -1,9 +1,8 @@
-from re import U
 import grelu.model
 import grelu.model.blocks
 import torch
 from torch import nn, Tensor
-from typing import Optional, Union
+from typing import Union
 import grelu
 from grelu.model.layers import Activation, Dropout
 
@@ -256,6 +255,19 @@ class Conv2dTower(nn.Module):
                     order=order,
                 )
             )
+            # self.blocks.append(
+            #     Conv2dBlock(
+            #         in_channels=out_channels,
+            #         out_channels=out_channels,
+            #         kernel_size=kernel_size,
+            #         dilation=dilation,
+            #         act_func=act_func,
+            #         norm=norm,
+            #         residual=residual,
+            #         dropout=dropout,
+            #         order=order,
+            #     )
+            # )
 
             # Update receptive field
             self.receptive_field += (kernel_size - 1) * dilation
