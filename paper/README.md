@@ -1,6 +1,7 @@
 # Pipeline for the paper
 
 ## Step 1 - generate training data
+
 In this step, we generate a dataframe containing all the genomic intervals that we will use to train and test the model. This dataframe will contain the following columns: chrom, start, end; This main objective of this step is to generate valid genomic intervals that have sufficient HiC contact information.
 
 ```bash
@@ -18,7 +19,9 @@ head -n 5 paper/data/processed/DLD1_HiChIP_H3K27ac/intervals.csv
 ```
 
 ## Step 2 - train the model
+
 In this step, we train the model using the training data generated in the previous step.
+
 ```bash
 # H3K27ac model
 python paper/src/train.py \
