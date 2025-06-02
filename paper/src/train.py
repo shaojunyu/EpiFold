@@ -184,7 +184,9 @@ def main():
     else:
         # add a null handler to avoid errors in other processes
         logger.addHandler(logging.NullHandler())
-
+    logger.info("Hostname: %s", os.uname().nodename)
+    logger.info("GPU type: %s", torch.cuda.get_device_name(local_rank))
+    logger.info("Number of GPUs: %d", torch.cuda.device_count())
     logger.info("Started")
     logger.info("Starting training with args: %s", args)
 
@@ -288,7 +290,7 @@ def main():
         "T_max": 10,
         "eta_min": 1e-5,
     }
-    # scheduler_params = {}
+    scheduler_params = {}
 
     # create the model
     lighting_model = epifold.lighting.EpiFoldLightning(
