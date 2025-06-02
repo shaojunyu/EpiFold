@@ -68,23 +68,23 @@ class EpiFoldModel(nn.Module):
         encoder_params["input_seq_len"] = chunk_size
         self.seq_encoder = Conv1dTower(**encoder_params)
 
-        self.proj = nn.Sequential(
-            nn.Linear(
-                in_features=self.seq_encoder.output_seq_len
-                * self.seq_encoder.out_channels,
-                out_features=512,
-            ),
-            nn.ReLU(),
-            nn.Linear(
-                in_features=512,
-                out_features=embedding_dim,
-            ),
-            nn.ReLU(),
-        )
-        # self.fc1 = nn.Linear(
-        #     in_features=self.seq_encoder.output_seq_len * self.seq_encoder.out_channels,
-        #     out_features=embedding_dim,
+        # self.proj = nn.Sequential(
+        #     nn.Linear(
+        #         in_features=self.seq_encoder.output_seq_len
+        #         * self.seq_encoder.out_channels,
+        #         out_features=512,
+        #     ),
+        #     nn.ReLU(),
+        #     nn.Linear(
+        #         in_features=512,
+        #         out_features=embedding_dim,
+        #     ),
+        #     # nn.ReLU(),
         # )
+        self.proj = nn.Linear(
+            in_features=self.seq_encoder.output_seq_len * self.seq_encoder.out_channels,
+            out_features=embedding_dim,
+        )
 
         transformer_params["in_channels"] = embedding_dim
         self.transformer_tower = grelu.model.blocks.TransformerTower(
