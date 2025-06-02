@@ -111,6 +111,12 @@ def init_args() -> argparse.Namespace:
 
 def init_dataset(args: argparse.Namespace) -> dict:
     intervals = pd.read_csv(args.intervals_file)
+    # check all the intervals are in the same length
+    if not all(intervals["end"] - intervals["start"] == args.window_size):
+        raise ValueError(
+            f"All intervals must have the same length of {args.window_size}, "
+            f"but found different lengths in the intervals file."
+        )
     val_chroms = five_fold_config(args.use_fold)["val_chroms"]
     test_chroms = five_fold_config(args.use_fold)["test_chroms"]
 
