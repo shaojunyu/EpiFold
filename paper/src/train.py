@@ -128,9 +128,9 @@ def init_dataset(args: argparse.Namespace) -> dict:
     )
 
     # for debugging
-    # train = train.sample(frac=0.2, random_state=42)
-    # val = val.sample(frac=0.1, random_state=42)
-    # test = test.sample(frac=0.05, random_state=42)
+    train = train.sample(frac=0.2, random_state=42)
+    val = val.sample(frac=0.1, random_state=42)
+    test = test.sample(frac=0.1, random_state=42)
 
     train_ds = epifold.data.dataset.GenomeInteractionDataset(
         intervals=train,
@@ -358,9 +358,9 @@ def main():
         logger.info(
             f"Decoder receptive field: {lighting_model.model.decoder.tower.receptive_field}"
         )
-        logger.info(
-            f"Embedding length for each chunk: {lighting_model.model.fc1.in_features}"
-        )
+        # logger.info(
+        #     f"Embedding length for each chunk: {lighting_model.model.fc1.in_features}"
+        # )
         logger.info(lighting_model)
 
 
