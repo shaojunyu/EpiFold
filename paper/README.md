@@ -6,7 +6,9 @@ In this step, we generate a dataframe containing all the genomic intervals that 
 
 ```bash
 # H3K27ac data preparation
-python paper/src/preprocess.py --mcool_file paper/data/hichip/cool/DLD1-H3K27ac_231113.mcool --output_dir paper/data/processed/DLD1_HiChIP_H3K27ac --step_size 5_000_00
+python paper/src/preprocess.py --mcool_file paper/data/hichip/cool/DLD1-H3K27ac_231113.mcool --output_dir paper/data/processed/DLD1_HiChIP_H3K27ac --step_size 500_000
+python paper/src/preprocess.py --mcool_file paper/data/hichip/cool/DLD1-H3K27ac_231113.mcool --resolution 5000 --span_size 2_000_000 --step_size 500_000 --output_dir paper/data/processed/DLD1_HiChIP_H3K27ac_2MB
+
 # H3K27me3 data preparation
 python paper/src/preprocess.py --mcool_file paper/data/hichip/cool/DLD1-H3K27me3_231108.mcool --output_dir paper/data/processed/DLD1_HiChIP_H3K27me3 --step_size 5_000_00
 
@@ -31,6 +33,12 @@ python paper/src/train.py \
     --bw_files paper/data/chipseq/bigwig/DLD1-H3K27ac_220204.cpm.bw \
     --output_dir tmp/experiment/DLD1_Seq_H3K27ac
 
+python paper/src/train.py \
+    --model_params paper/src/model_config.yaml \
+    --intervals_file paper/data/processed/DLD1_HiChIP_H3K27ac_2MB/intervals.csv \
+    --mcool_file paper/data/hichip/cool/DLD1-H3K27ac_231113.mcool \
+    --bw_files paper/data/chipseq/bigwig/DLD1-H3K27ac_220204.cpm.bw \
+    --output_dir tmp/experiment/DLD1_Seq_H3K27ac_2MB
 
 # H3K27me3 model
 python paper/src/train.py \
