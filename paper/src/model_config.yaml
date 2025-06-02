@@ -29,4 +29,5 @@ decoder_params:
     norm: True
     residual: True
     dropout: 0.05
+    order: CNDRA
     kernel_size: 5
