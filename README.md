@@ -1,9 +1,13 @@
 # EpiFold
+
 Predicting distal regulatory contacts from DNA sequences using deep learning.
 
 ## Environment setup
+
 ### Prerequisites
+
 All the code is developed and tested on a Linux machine with the following environment:
+
 - Ubuntu 22.04
 - CUDA 12.4
 
@@ -18,10 +22,12 @@ python3 -c "import torch; print(torch.__version__)"
 python3 -c "import torch; print(torch.version.cuda)"
 ```
 
+## Authors
 
-# Authors
-- Shaojun Yu (shaojun.yu@northwestern.edu)
+- Shaojun Yu ([shaojun.yu@northwestern.edu](mailto:shaojun.yu@northwestern.edu))
 
 ## TODO
+
 - [ ] bf16/float16 support
 - [ ] decoder, final dilation (16, 32, 64)?
+- [ ] lora, quantization, pruning?
