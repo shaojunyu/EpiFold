@@ -245,9 +245,9 @@ class Conv2dTower(nn.Module):
             self.blocks.append(
                 Conv2dBlock(
                     in_channels=in_channels,
-                    out_channels=out_channels,
+                    out_channels=int(out_channels),
                     kernel_size=kernel_size,
-                    dilation=dilation,
+                    dilation=int(dilation),
                     act_func=act_func,
                     norm=norm,
                     residual=residual,
@@ -276,8 +276,8 @@ class Conv2dTower(nn.Module):
                 self.out_channels = out_channels
             else:
                 in_channels = out_channels
-                out_channels = int(out_channels * channel_mult)
-                dilation = int(dilation * dilation_mult)
+                out_channels = out_channels * channel_mult
+                dilation = dilation * dilation_mult
 
     def forward(self, x: Tensor) -> Tensor:
         for block in self.blocks:
