@@ -1,7 +1,7 @@
 # input_seq_len: 4_000_000
 # input_channels: 5
 # chunk_size: 5_000
-embedding_dim: 256
+embedding_dim: 128
 encoder_params:
     n_blocks: 9
     stem_kernel_size: 15
@@ -25,7 +25,7 @@ decoder_params:
     n_blocks: 6
     stem_channels: 128
     channel_init: 128
-    dilation_mult: 2
+    dilation_mult: 1.4
     norm: True
     residual: True
     dropout: 0.05
