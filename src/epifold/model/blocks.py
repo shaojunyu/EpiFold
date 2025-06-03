@@ -255,25 +255,12 @@ class Conv2dTower(nn.Module):
                     order=order,
                 )
             )
-            # self.blocks.append(
-            #     Conv2dBlock(
-            #         in_channels=out_channels,
-            #         out_channels=out_channels,
-            #         kernel_size=kernel_size,
-            #         dilation=dilation,
-            #         act_func=act_func,
-            #         norm=norm,
-            #         residual=residual,
-            #         dropout=dropout,
-            #         order=order,
-            #     )
-            # )
 
             # Update receptive field
-            self.receptive_field += (kernel_size - 1) * dilation
+            self.receptive_field += (kernel_size - 1) * int(dilation)
 
             if i == n_blocks - 1:
-                self.out_channels = out_channels
+                self.out_channels = int(out_channels)
             else:
                 in_channels = out_channels
                 out_channels = out_channels * channel_mult
