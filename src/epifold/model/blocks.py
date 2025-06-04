@@ -208,6 +208,7 @@ class Conv2dTower(nn.Module):
         in_channels: int,
         stem_channels: int = 64,
         stem_kernel_size: int = 3,
+        padding: Union[int, str] = "same",
         n_blocks: int = 9,
         channel_init: int = 64,
         channel_mult: float = 1,
@@ -234,6 +235,7 @@ class Conv2dTower(nn.Module):
                 norm=False,
                 residual=False,
                 dropout=False,
+                padding=padding,
             )
         )
 
@@ -253,6 +255,7 @@ class Conv2dTower(nn.Module):
                     residual=residual,
                     dropout=dropout,
                     order=order,
+                    padding=padding,
                 )
             )
 
