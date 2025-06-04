@@ -21,6 +21,10 @@ import epifold.lighting
 
 
 def init_args() -> argparse.Namespace:
+    def list_of_files(value: str) -> list:
+        """Convert a comma-separated string to a list of files."""
+        return [x.strip().replace(" ", "") for x in value.split(",") if x.strip()]
+
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--model_params",
@@ -54,8 +58,8 @@ def init_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--bw_files",
-        type=str,
-        help="path to chip-seq bigwig file",
+        type=list_of_files,
+        help="path to chip-seq bigwig file, separate multiple files with commas",
     )
     parser.add_argument(
         "--genome",
@@ -106,6 +110,12 @@ def init_args() -> argparse.Namespace:
         default=40,
         help="maximum number of epochs",
     )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="if set, will use a small subset of the data for debugging",
+        default=False,
+    )
     return parser.parse_args()
 
 
@@ -128,9 +138,11 @@ def init_dataset(args: argparse.Namespace) -> dict:
     )
 
     # for debugging
-    train = train.sample(frac=0.2, random_state=42)
-    val = val.sample(frac=0.1, random_state=42)
-    test = test.sample(frac=0.1, random_state=42)
+    if args.debug:
+        print("Debug mode: using a small subset of the data")
+        train = train.sample(frac=0.2, random_state=42)
+        val = val.sample(frac=0.1, random_state=42)
+        test = test.sample(frac=0.1, random_state=42)
 
     train_ds = epifold.data.dataset.GenomeInteractionDataset(
         intervals=train,
@@ -290,7 +302,7 @@ def main():
         "T_max": 10,
         "eta_min": 1e-5,
     }
-    scheduler_params = {}
+    # scheduler_params = {}
 
     # create the model
     lighting_model = epifold.lighting.EpiFoldLightning(
@@ -323,12 +335,10 @@ def main():
     if local_rank == 0:
         # best model
         best_checkpoint = trainer.checkpoint_callback.best_model_path
-        # best_checkpoint = (
-        #     "tmp/experiment/DLD1_Seq_H3K27ac_2/lightning_logs/checkpoints/epoch=30-step=16182.ckpt"
-        # )
         logger.info("Best model: %s", best_checkpoint)
         model = epifold.lighting.EpiFoldLightning.load_from_checkpoint(best_checkpoint)
         model.eval()
+
         # predict on the test set
         preds = lighting_model.predict_on_dataset(
             test_ds, devices=[devices[0]] if len(devices) > 0 else "cpu"
@@ -342,7 +352,6 @@ def main():
         # MSE Loss
         test_loss = np.mean((preds - y) ** 2)
         logger.info("Test loss: %s", test_loss)
-        # np.save(os.path.join(args.output_dir, "y.npy"), y)
 
         # save dataset for future use
         train.to_csv(
