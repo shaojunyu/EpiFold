@@ -238,9 +238,12 @@ class TrainModule(pl.LightningModule):
         celltype_root = (
             f"{args.dataset_data_root}/{args.dataset_assembly}/{args.dataset_celltype}"
         )
+        # genomic_features = {
+        #     "ctcf_log2fc": {"file_name": "ctcf_log2fc.bw", "norm": None},
+        #     "atac": {"file_name": "atac.bw", "norm": "log"},
+        # }
         genomic_features = {
-            "ctcf_log2fc": {"file_name": "ctcf_log2fc.bw", "norm": None},
-            "atac": {"file_name": "atac.bw", "norm": "log"},
+            "H3K27ac.bw": {"file_name": "H3K27ac.bw", "norm": None},
         }
         dataset = genome_dataset.GenomeDataset(
             celltype_root,
@@ -287,7 +290,7 @@ class TrainModule(pl.LightningModule):
 
     def get_model(self, args):
         model_name = args.model_type
-        num_genomic_features = 2
+        num_genomic_features = 1
         ModelClass = getattr(corigami_models, model_name)
         model = ModelClass(num_genomic_features, mid_hidden=256)
         return model
