@@ -3,9 +3,11 @@
 - [https://github.com/tanjimin/C.Origami](https://github.com/tanjimin/C.Origami)
 
 ```bash
-# add sub-module
-git submodule add https://github.com/tanjimin/C.Origami.git paper/C.Origami_test
-# git clone https://github.com/tanjimin/C.Origami.git
+# add C.Origami to our code, repo, used for testing
+git clone https://github.com/tanjimin/C.Origami.git paper/C.Origami_test
+cd paper/C.Origami_test
+git checkout e0c26c63623896cd666bcb6bd3ecf64196d73116 # lastest commit as of 2025
+rm -rf .git
 
 conda activate corigami
 export PYTHONPATH=$PYTHONPATH:`pwd`/paper/C.Origami_test/src
