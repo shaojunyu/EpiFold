@@ -24,10 +24,13 @@ transformer_params:
 decoder_params:
     n_blocks: 6
     stem_channels: 128
-    channel_init: 128
+    stem_kernel_size: 5
+    channel_init: 64
+    kernel_size: 5
     dilation_mult: 2
     norm: True
     residual: True
     dropout: 0.05
     order: CNDRA
-    kernel_size: 5
+    
+    
