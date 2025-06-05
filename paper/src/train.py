@@ -107,7 +107,7 @@ def init_args() -> argparse.Namespace:
     parser.add_argument(
         "--max_epochs",
         type=int,
-        default=40,
+        default=50,
         help="maximum number of epochs",
     )
     parser.add_argument(
