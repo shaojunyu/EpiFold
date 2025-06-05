@@ -14,8 +14,13 @@ def preprocess_default(seq, ctcf, atac):
     ctcf = torch.tensor(np.nan_to_num(ctcf, 0))  # Important! replace nan with 0
     atac_log = torch.tensor(atac)  # Important! replace nan with 0
     # Merge inputs
-    features = [ctcf, atac_log]
-    features = torch.cat([feat.unsqueeze(0).unsqueeze(2) for feat in features], dim=2)
+    # features = [ctcf, atac_log]
+    # features = torch.cat([feat.unsqueeze(0).unsqueeze(2) for feat in features], dim=2)
+
+    # SJYU: use ctcf only
+    features = ctcf.unsqueeze(0).unsqueeze(2)
+    # print(f"CTCF shape: {features.shape}, ATAC shape: {atac_log.shape}")
+    # print(f"Sequence shape: {seq.shape}, CTCF shape: {features.shape}")
     inputs = torch.cat([seq, features], dim=2)
     # Move input to gpu if available
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

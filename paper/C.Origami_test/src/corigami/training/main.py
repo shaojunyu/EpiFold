@@ -238,10 +238,10 @@ class TrainModule(pl.LightningModule):
         celltype_root = (
             f"{args.dataset_data_root}/{args.dataset_assembly}/{args.dataset_celltype}"
         )
-        # genomic_features = {
-        #     "ctcf_log2fc": {"file_name": "ctcf_log2fc.bw", "norm": None},
-        #     "atac": {"file_name": "atac.bw", "norm": "log"},
-        # }
+        genomic_features = {
+            "ctcf_log2fc": {"file_name": "ctcf_log2fc.bw", "norm": None},
+            "atac": {"file_name": "atac.bw", "norm": "log"},
+        }
         genomic_features = {
             "H3K27ac.bw": {"file_name": "H3K27ac.bw", "norm": None},
         }

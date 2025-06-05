@@ -9,7 +9,7 @@ import corigami.model.corigami_models as corigami_models
 def load_default(model_path):
     model_name = "ConvTransModel"
     mid_hidden = 256
-    model = get_model(model_name, mid_hidden)
+    model = get_model(model_name, mid_hidden, num_genomic_features=1)
     load_checkpoint(model, model_path)
     return model
 

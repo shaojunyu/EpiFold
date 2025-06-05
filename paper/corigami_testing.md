@@ -37,13 +37,18 @@ genomic_features = {
 - train the model
 
 ```bash
-python paper/C.Origami_test/src/corigami/training/main.py --data-root paper/C.Origami_test/DLD1-H3K27ac --num-gpu 1 --celltype DLD1
+python paper/C.Origami_test/src/corigami/training/main.py --data-root paper/data/corigami/corigami_data/data --num-gpu 1 --celltype imr90
+python paper/C.Origami_test/src/corigami/training/main.py --data-root tmp/C.Origami_test/DLD1-H3K27ac --num-gpu 2 --celltype DLD1
 ```
 
 - model prediction
 
 ```bash
-python paper/C.Origami_test/src/corigami/inference/prediction.py --out paper/C.Origami_test/DLD1-H3K27ac/prediction --celltype DLD1 --model paper/C.Origami_test/DLD1-H3K27ac/model_weights/corigami_base.ckpt --seq paper/data/hichip/cool/DLD1-H3K27ac_231113.mcool --ctcf paper/data/chipseq/bigwig/DLD1-H3K27ac_220204.cpm.bw --atac paper/data/chipseq/bigwig/DLD1-H3K27ac_220204.cpm.bw --chr chr12 --start 77500000
+# only the ctcf bigwig file is used for prediction, atac is just for placeholder
+python paper/C.Origami_test/src/corigami/inference/prediction.py --out tmp/C.Origami_test/DLD1-H3K27ac/prediction --celltype DLD1 \
+    --model checkpoints/models/epoch=9-step=2980.ckpt --seq tmp/C.Origami_test/DLD1-H3K27ac/hg38/dna_sequence --chr chr12 --start 77500000 \
+    --ctcf tmp/C.Origami_test/DLD1-H3K27ac/hg38/DLD1/genomic_features/H3K27ac.bw \
+    --atac tmp/C.Origami_test/DLD1-H3K27ac/hg38/DLD1/genomic_features/H3K27ac.bw
 ```
 
 
