@@ -3,20 +3,21 @@
 - [https://github.com/tanjimin/C.Origami](https://github.com/tanjimin/C.Origami)
 
 ```bash
-cd tmp
-git clone https://github.com/tanjimin/C.Origami.git
+# add sub-module
+git submodule add https://github.com/tanjimin/C.Origami.git paper/C.Origami_test
+# git clone https://github.com/tanjimin/C.Origami.git
 
 conda activate corigami
-export PYTHONPATH=$PYTHONPATH:/home/syu/data1/EpiFold/tmp/C.Origami/src
+export PYTHONPATH=$PYTHONPATH:`pwd`/paper/C.Origami_test/src
 
 # preprocess H3K27ac data
-python tmp/C.Origami/src/corigami/preprocessing/cool2npy.py --no-balance paper/data/hichip/cool/DLD1-H3K27ac_231113.mcool tmp/C.Origami_test/DLD1-H3K27ac/DLD1/hic_matrix
+python paper/C.Origami_test/src/corigami/preprocessing/cool2npy.py --no-balance paper/data/hichip/cool/DLD1-H3K27ac_231113.mcool paper/C.Origami_test/DLD1-H3K27ac/DLD1/hic_matrix
 
 # preprocess H3K27me3 data
-python tmp/C.Origami/src/corigami/preprocessing/cool2npy.py --no-balance paper/data/hichip/cool/DLD1-H3K27me3_231108.mcool tmp/C.Origami_test/DLD1-H3K27me3_data
+python paper/C.Origami_test/src/corigami/preprocessing/cool2npy.py --no-balance paper/data/hichip/cool/DLD1-H3K27me3_231108.mcool paper/C.Origami_test/DLD1-H3K27me3_data
 ```
 
-- change the code tmp/C.Origami/src/corigami/training/main.py
+- change the code paper/C.Origami_test/src/corigami/training/main.py
 
 ```python
 genomic_features = {'ctcf_log2fc' : {'file_name' : 'ctcf_log2fc.bw',
@@ -31,9 +32,19 @@ genomic_features = {
 # num_genomic_features = 2 -> num_genomic_features = 1
 ```
 
+- train the model
+
 ```bash
-python tmp/C.Origami/src/corigami/training/main.py --data-root tmp/C.Origami_test/DLD1-H3K27ac --num-gpu 1 --celltype DLD1
+python paper/C.Origami_test/src/corigami/training/main.py --data-root paper/C.Origami_test/DLD1-H3K27ac --num-gpu 1 --celltype DLD1
 ```
+
+- model prediction
+
+```bash
+python paper/C.Origami_test/src/corigami/inference/prediction.py --out paper/C.Origami_test/DLD1-H3K27ac/prediction --celltype DLD1 --model paper/C.Origami_test/DLD1-H3K27ac/model_weights/corigami_base.ckpt --seq paper/data/hichip/cool/DLD1-H3K27ac_231113.mcool --ctcf paper/data/chipseq/bigwig/DLD1-H3K27ac_220204.cpm.bw --atac paper/data/chipseq/bigwig/DLD1-H3K27ac_220204.cpm.bw --chr chr12 --start 77500000
+```
+
+
 
 ## Test our model on C.Origami dataset
 

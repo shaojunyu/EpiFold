@@ -1,0 +1,3 @@
+[submodule "paper/C.Origami_test"]
+	path = paper/C.Origami_test
+	url = https://github.com/tanjimin/C.Origami.git
