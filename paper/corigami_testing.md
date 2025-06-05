@@ -56,3 +56,9 @@ python paper/src/train.py \
     --output_dir tmp/experiment/IMR90_Seq_HiC_2MB \
     --window_size 2_000_000
 ```
+
+4. C.Origami model prediction
+
+```bash
+python C.Origami/src/corigami/inference/prediction.py --out xx --celltype imr90  --model ../paper/data/corigami/corigami_data/model_weights/corigami_base.ckpt --seq ../paper/data/corigami/corigami_data/data/hg38/dna_sequence --ctcf ../paper/data/corigami/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw --atac ../paper/data/corigami/corigami_data/data/hg38/imr90/genomic_features/atac.bw --chr chr12 --start 77500000
+```
