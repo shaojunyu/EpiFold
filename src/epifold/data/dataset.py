@@ -92,7 +92,10 @@ class GenomeInteractionDataset(Dataset):
             bw_signal = grelu.io.bigwig.read_bigwig(
                 df, self.bigwig_files, aggfunc=None
             )[0]
-            # TODO: bigwig_signal_max_clip for multiple bigwig files
+            # tmp code for atac
+            bw_signal[0] = np.log(bw_signal[0] + 1)
+            # bw_signal is a numpy array of shape (n_bigwig, seq_length)
+            # TODO: bigwig_signal clip & normalization
             if self.bigwig_signal_max_clip is not None:
                 bw_signal = np.clip(
                     bw_signal, a_min=None, a_max=self.bigwig_signal_max_clip

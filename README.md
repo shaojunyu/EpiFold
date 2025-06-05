@@ -31,3 +31,5 @@ python3 -c "import torch; print(torch.version.cuda)"
 - [ ] bf16/float16 support
 - [ ] decoder, final dilation (16, 32, 64)?
 - [ ] lora, quantization, pruning?
+
+- [ ] Heterogeneous input channels (DNA + CHIP-seq + ATAC-seq). Normalization issue.
