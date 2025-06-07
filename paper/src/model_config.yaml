@@ -22,7 +22,7 @@ transformer_params:
     attn_dropout: 0.05
     ff_dropout: 0.05
 decoder_params:
-    n_blocks: 6
+    n_blocks: 7
     stem_channels: 128
     stem_kernel_size: 5
     channel_init: 64
@@ -32,5 +32,4 @@ decoder_params:
     residual: True
     dropout: 0.05
     order: CNDRA
-    
     
