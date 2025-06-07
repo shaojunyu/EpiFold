@@ -1,0 +1,56 @@
+# Compare the performance of Akita
+
+- reference paper: [Predicting 3D genome folding from DNA sequence with Akita](https://www.nature.com/articles/s41592-020-0958-x)
+- code repository: [Akita](https://github.com/calico/basenji/tree/master/manuscripts/akita)
+
+## Download the data used in the Akita paper
+
+- two Micro-C datasets from the 4D Nucleome project, two cell lines: HFF and H1hESC
+- Akita model
+    - resolution: 2048
+    - span size: 1048576 (2048 * 512)
+
+````bash
+mkdir -p tmp/akita/data/cool_files
+# found data url from https://nbviewer.org/github/gfudenberg/basenji/blob/master/manuscripts/akita/tutorial.ipynb
+# https://storage.googleapis.com/basenji_hic/tutorials/coolers/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool
+# https://storage.googleapis.com/basenji_hic/tutorials/coolers/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool
+wget -O tmp/akita/data/cool_files/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool https://storage.googleapis.com/basenji_hic/tutorials/coolers/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool
+wget -O tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool https://storage.googleapis.com/basenji_hic/tutorials/coolers/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool
+
+```
+
+## Prepare the data for our experiments and train our model
+Default resolution of these two datasets is 2048, we will use a span size of 1048576 (2048 * 512) and a step size of  204800 (2048 * 100).
+
+```bash
+python paper/src/preprocess.py \
+    --cool_file tmp/akita/data/cool_files/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool \
+    --span_size 1_048_576 --step_size 204800 \
+    --output_dir tmp/akita/data/HFF_MicroC_1MB_preprocessed
+
+python paper/src/preprocess.py \
+    --cool_file tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
+    --span_size 1_048_576 --step_size 204800 \
+    --output_dir tmp/akita/data/H1hESC_MicroC_1MB_preprocessed
+
+# train the model
+python paper/src/train.py \
+    --model_params paper/src/model_config_Akita.yaml \
+    --intervals_file tmp/akita/data/H1hESC_HiC_1MB/intervals.csv \
+    --cool_file tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
+    --output_dir tmp/akita/data/H1hESC_HiC_1MB/EpiFold \
+    --window_size 1_048_576
+
+```
+
+
+
+```bash
+git clone https://github.com/calico/basenji.git tmp/basenji
+cd tmp/basenji/manuscripts/akita
+
+# Download the data
+bash get_data.sh
+
+```

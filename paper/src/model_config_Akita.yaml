@@ -1,0 +1,36 @@
+# input_seq_len: 4_000_000
+# input_channels: 5
+# chunk_size: 5_000
+embedding_dim: 128
+encoder_params:
+    n_blocks: 10
+    stem_kernel_size: 15
+    stem_channels: 64
+    channel_init: 64
+    kernel_size: 5
+    norm: True
+    pool_func: "attn"
+    pool_size: 2
+    residual: True
+transformer_params:
+    n_blocks: 1
+    n_heads: 8
+    n_pos_features: 32
+    key_len: 64
+    value_len: 64
+    pos_dropout: 0.01
+    attn_dropout: 0.05
+    ff_dropout: 0.05
+decoder_params:
+    n_blocks: 6
+    stem_channels: 128
+    stem_kernel_size: 5
+    channel_init: 64
+    kernel_size: 5
+    dilation_mult: 2
+    norm: True
+    residual: True
+    dropout: 0.05
+    order: CNDRA
+    
+    
