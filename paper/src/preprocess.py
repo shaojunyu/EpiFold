@@ -11,16 +11,16 @@ import grelu.data.preprocess
 def init_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Data preprocessing for EpiFold")
     parser.add_argument(
-        "--mcool_file",
+        "--cool_file",
         type=str,
-        help="path to mcool file",
+        help="path to cool file or mcool file",
         required=True,
     )
     parser.add_argument(
         "--resolution",
         type=int,
         default=5000,
-        help="resolution of the mcool file",
+        help="resolution of the cool file",
     )
     parser.add_argument(
         "--balance",
@@ -69,13 +69,23 @@ def init_args() -> argparse.Namespace:
 
 
 def generate_dataset(args: argparse.Namespace) -> dict:
-    clr = cooler.Cooler(f"{args.mcool_file}::/resolutions/{args.resolution}")
+    # check if the cool file is mcool or cool
+    cool_type = "mcool" if args.cool_file.endswith(".mcool") else "cool"
+    if cool_type == "mcool":
+        # if mcool, we need to specify the resolution
+        if not args.resolution:
+            raise ValueError("Please specify the resolution for mcool files.")
+        clr = cooler.Cooler(f"{args.cool_file}::/resolutions/{args.resolution}")
+        print(f"Using resolution: {args.resolution}")
+    else:
+        # if cool, we can use the default resolution from the file, no resolution needed
+        clr = cooler.Cooler(args.cool_file)
+        print(f"Using default resolution: {clr.info['bin-size']}")
+
     mat = clr.matrix(balance=args.balance, sparse=True)
     # generate intervals
     intervals = []
     start = 0
-    mcool_file = args.mcool_file
-    bw_max_clip = 10
     genome = args.genome
     resolution = args.resolution
     span_size = args.span_size
@@ -111,11 +121,6 @@ def generate_dataset(args: argparse.Namespace) -> dict:
         intervals = intervals[
             intervals["chrom"].isin(["chr" + str(i) for i in range(1, 23)])
         ]
-
-    # fetch Hi-C data
-    # mat = intervals.apply(
-    #     lambda x: mat.fetch(f"{x['chrom']}:{x['start']}-{x['end']}"), axis=1
-    # )
 
     return {"intervals": intervals}
 
