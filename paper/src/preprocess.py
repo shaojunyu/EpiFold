@@ -6,6 +6,7 @@ import yaml
 import numpy as np
 import pandas as pd
 import grelu.data.preprocess
+from joblib import Parallel, delayed
 
 
 def init_args() -> argparse.Namespace:
@@ -64,8 +65,42 @@ def init_args() -> argparse.Namespace:
         help="directory to save models",
         required=True,
     )
+    parser.add_argument(
+        "--n_jobs",
+        type=int,
+        default=8,
+        help="number of parallel jobs, -1 means using all available cores",
+    )
 
     return parser.parse_args()
+
+
+def process_chromosome(chrom, mat, span_size, step_size, resolution, diag_zero_rate):
+    """Process a single chromosome to generate intervals"""
+    print(f"Processing {chrom['name']}")
+    diag = mat.fetch(chrom["name"]).diagonal()
+
+    x = np.arange(0, chrom["length"], step_size)
+    x = pd.DataFrame(
+        {
+            "chrom": chrom["name"],
+            "start": x,
+            "end": x + span_size,
+        }
+    )
+    x = x[x["end"] < chrom["length"]]
+
+    x["diag_zero_rate"] = x["start"].apply(
+        lambda start: (
+            diag[start // resolution : (start + span_size) // resolution] == 0
+        ).sum()
+        / (span_size // resolution)
+    )
+
+    # filter out regions lower signal rate
+    x = x[x["diag_zero_rate"] < diag_zero_rate]
+
+    return x
 
 
 def generate_dataset(args: argparse.Namespace) -> dict:
@@ -83,45 +118,39 @@ def generate_dataset(args: argparse.Namespace) -> dict:
         print(f"Using default resolution: {clr.info['bin-size']}")
 
     mat = clr.matrix(balance=args.balance, sparse=True)
-    # generate intervals
-    intervals = []
-    start = 0
+
+    # prepare parameters for parallel processing
     genome = args.genome
     resolution = args.resolution
     span_size = args.span_size
     step_size = args.step_size
 
-    for _, chrom in clr.chroms()[:].iterrows():
-        print(f"Processing {chrom['name']}")
-        diag = mat.fetch(chrom["name"]).diagonal()
+    # get chromosome list
+    chroms = [chrom for _, chrom in clr.chroms()[:].iterrows()]
 
-        x = np.arange(start, chrom["length"], step_size)
-        x = pd.DataFrame(
-            {
-                "chrom": chrom["name"],
-                "start": x,
-                "end": x + span_size,
-            }
+    print(
+        f"Processing {len(chroms)} chromosomes in parallel using {args.n_jobs} jobs..."
+    )
+
+    # parallel processing of chromosomes
+    intervals_list = Parallel(n_jobs=args.n_jobs)(
+        delayed(process_chromosome)(
+            chrom, mat, span_size, step_size, resolution, args.diag_zero_rate
         )
-        x = x[x["end"] < chrom["length"]]
+        for chrom in chroms
+    )
 
-        x["diag_zero_rate"] = x["start"].apply(
-            lambda x: (diag[x // resolution : (x + span_size) // resolution] == 0).sum()
-            / (span_size // resolution)
-        )
-
-        # filter out regions lower signal rate
-        x = x[x["diag_zero_rate"] < args.diag_zero_rate]
-
-        intervals.append(x)
-    intervals = pd.concat(intervals)
+    # concatenate results
+    intervals = pd.concat(intervals_list, ignore_index=True)
+    print("filtering intervals out of genome ends")
     intervals = grelu.data.preprocess.filter_chrom_ends(data=intervals, genome=genome)
+
     if args.only_autosomes:
         print("Only using autosomes")
         intervals = intervals[
             intervals["chrom"].isin(["chr" + str(i) for i in range(1, 23)])
         ]
-
+    print(f"Total intervals generated: {len(intervals)}")
     return {"intervals": intervals}
 
 
