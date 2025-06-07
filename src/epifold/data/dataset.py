@@ -15,10 +15,12 @@ class GenomeInteractionDataset(Dataset):
     """
     A dataset class for multi-omics data.
     Args:
-        mcool_file: str
-            The path to the mcool file.
+        cool_file: str
+            The path to the mcool file or cool file.
         resolution: int
-            The resolution of the Hi-C data.
+            The resolution for the Hi-C data if it is a mcool file,
+            otherwise this parameter is ignored and
+            the default resolution from cool file is used.
         genome: str
             The genome version of the Hi-C data.
         bigwig_files: Union[str, List[str]], optional
@@ -31,7 +33,7 @@ class GenomeInteractionDataset(Dataset):
         self,
         intervals: pd.DataFrame,
         # hic or hichip data
-        mcool_file: str,
+        cool_file: str,
         resolution: int,
         balance: bool = False,
         # genome information
@@ -44,7 +46,7 @@ class GenomeInteractionDataset(Dataset):
     ):
         super().__init__()
         self.intervals = intervals
-        self.mcool_file = mcool_file
+        self.cool_file = cool_file
         self.resolution = resolution
         self.balance = balance
         self.genome = genome
@@ -54,8 +56,16 @@ class GenomeInteractionDataset(Dataset):
         # whether in prediction mode
         self.prediction_mode = False
 
-        self.cool = cooler.Cooler(f"{mcool_file}::resolutions/{resolution}")
-        # print(self.cool.info)
+        # determine cool file type
+        if cool_file.endswith(".mcool"):
+            # mcool file, use resolution
+            if resolution is None:
+                raise ValueError("Resolution must be specified for mcool files.")
+            self.cool = cooler.Cooler(f"{cool_file}::resolutions/{resolution}")
+        else:
+            # cool file, use default resolution
+            self.cool = cooler.Cooler(cool_file)
+            self.resolution = self.cool.info["bin-size"]
 
     def fetch_region(self, region: str) -> np.ndarray:
         mat = self.cool.matrix(balance=self.balance).fetch(region)

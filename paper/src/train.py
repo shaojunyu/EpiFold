@@ -39,16 +39,16 @@ def init_args() -> argparse.Namespace:
         required=True,
     )
     parser.add_argument(
-        "--mcool_file",
+        "--cool_file",
         type=str,
-        help="path to mcool file",
+        help="path to mcool file or cool file",
         required=True,
     )
     parser.add_argument(
         "--resolution",
         type=int,
         default=5000,
-        help="resolution of the mcool file",
+        help="resolution of the mcool file if using a mcool file, otherwise resolution of the cool file",
     )
     parser.add_argument(
         "--balance",
@@ -146,7 +146,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
 
     train_ds = epifold.data.dataset.GenomeInteractionDataset(
         intervals=train,
-        mcool_file=args.mcool_file,
+        cool_file=args.cool_file,
         resolution=args.resolution,
         balance=args.balance,
         genome=args.genome,
@@ -156,7 +156,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
 
     test_ds = epifold.data.dataset.GenomeInteractionDataset(
         intervals=test,
-        mcool_file=args.mcool_file,
+        cool_file=args.cool_file,
         resolution=args.resolution,
         balance=args.balance,
         genome=args.genome,
@@ -166,7 +166,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
 
     val_ds = epifold.data.dataset.GenomeInteractionDataset(
         intervals=val,
-        mcool_file=args.mcool_file,
+        cool_file=args.cool_file,
         resolution=args.resolution,
         balance=args.balance,
         genome=args.genome,
@@ -225,12 +225,12 @@ def main():
     logger.info("Using devices: %s", devices)
 
     data_params = {
-        "mcool_file": args.mcool_file,
+        "cool_file": args.cool_file,
         "balance": args.balance,
         "window_size": args.window_size,
         "bw_files": args.bw_files,
         "genome": args.genome,
-        "resolution": args.resolution,
+        "resolution": train_ds.resolution,
         "use_fold": args.use_fold,
         "train_size": len(train),
         "val_size": len(val),
@@ -250,7 +250,7 @@ def main():
     model_params = {
         "input_seq_len": args.window_size,
         "input_channels": train_ds[0][0].shape[0],
-        "chunk_size": args.resolution,
+        "chunk_size": train_ds.resolution,  # resolution of the Hi-C data
         "embedding_dim": 256,
         "encoder_params": {
             "n_blocks": 9,
