@@ -71,7 +71,7 @@ python paper/src/train.py \
     --intervals_file paper/data/corigami/IMR90_HiC_2MB/intervals.csv \
     --mcool_file paper/data/corigami/4DNFIJTOIGOI.mcool \
     --bw_files paper/data/corigami/corigami_data/data/hg38/imr90/genomic_features/atac.bw,paper/data/corigami/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw \
-    --output_dir tmp/experiment/IMR90_Seq_HiC_2MB \
+    --output_dir tmp/experiment/IMR90_HiC_2MB --devices 0,1 \
     --window_size 2_000_000
 ```
 
