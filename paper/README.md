@@ -38,14 +38,15 @@ python paper/src/train.py \
     --intervals_file paper/data/processed/DLD1_HiChIP_H3K27ac_2MB/intervals.csv \
     --mcool_file paper/data/hichip/cool/DLD1-H3K27ac_231113.mcool \
     --bw_files paper/data/chipseq/bigwig/DLD1-H3K27ac_220204.cpm.bw \
-    --window_size 2_000_000 \
+    --window_size 2_000_000 --max_epochs 50 --devices 0,1 \
     --output_dir tmp/experiment/DLD1_Seq_H3K27ac_2MB
 
 # H3K27me3 model
 python paper/src/train.py \
     --model_params paper/src/model_config.yaml \
-    --intervals_file paper/data/processed/DLD1_HiChIP_H3K27me3/intervals.csv \
+    --intervals_file paper/data/processed/DLD1_HiChIP_H3K27me3_2MB/intervals.csv \
     --mcool_file paper/data/hichip/cool/DLD1-H3K27me3_231108.mcool \
     --bw_files paper/data/chipseq/bigwig/DLD1-H3K27me3_220204.cpm.bw \
-    --output_dir tmp/experiment/DLD1_Seq_H3K27me3
+    --output_dir tmp/experiment/DLD1_Seq_H3K27me3_2MB \
+    --window_size 2_000_000 --max_epochs 30 --debug --devices 0,1
 ```
