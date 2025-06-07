@@ -51,8 +51,6 @@ python paper/C.Origami_test/src/corigami/inference/prediction.py --out tmp/C.Ori
     --atac tmp/C.Origami_test/DLD1-H3K27ac/hg38/DLD1/genomic_features/H3K27ac.bw
 ```
 
-
-
 ## Test our model on C.Origami dataset
 
 1. Download IMR90 cell-line mcool file from 4DN website: [https://data.4dnucleome.org/experiment-set-replicates/4DNES1ZEJNRU/](https://data.4dnucleome.org/experiment-set-replicates/4DNES1ZEJNRU/)
@@ -78,5 +76,6 @@ python paper/src/train.py \
 4. C.Origami model prediction
 
 ```bash
-python C.Origami/src/corigami/inference/prediction.py --out xx --celltype imr90  --model ../paper/data/corigami/corigami_data/model_weights/corigami_base.ckpt --seq ../paper/data/corigami/corigami_data/data/hg38/dna_sequence --ctcf ../paper/data/corigami/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw --atac ../paper/data/corigami/corigami_data/data/hg38/imr90/genomic_features/atac.bw --chr chr12 --start 77500000
+export PYTHONPATH=$PYTHONPATH:`pwd`/tmp/C.Origami/src
+python tmp/C.Origami/src/corigami/inference/prediction.py --out xx --celltype imr90  --model paper/data/corigami/corigami_data/model_weights/corigami_base.ckpt --seq paper/data/corigami/corigami_data/data/hg38/dna_sequence --ctcf paper/data/corigami/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw --atac paper/data/corigami/corigami_data/data/hg38/imr90/genomic_features/atac.bw --chr chr12 --start 77500000
 ```
