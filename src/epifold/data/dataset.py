@@ -65,7 +65,7 @@ class ChromatinInteractionDataset(Dataset):
         else:
             # cool file, use default resolution
             self.cool = cooler.Cooler(cool_file)
-            self.resolution = self.cool.info["bin-size"]
+            self.resolution = int(self.cool.info["bin-size"])
 
     def fetch_region(self, region: str) -> np.ndarray:
         mat = self.cool.matrix(balance=self.balance).fetch(region)
