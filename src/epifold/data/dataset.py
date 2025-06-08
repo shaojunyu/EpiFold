@@ -69,8 +69,14 @@ class ChromatinInteractionDataset(Dataset):
 
     def fetch_region(self, region: str) -> np.ndarray:
         mat = self.cool.matrix(balance=self.balance).fetch(region)
-        # log transform
-        mat = np.log2(mat + 1)
+
+        # Replace NaN values with zero, previous step may introduce NaNs when using balance
+        # or when the region is not present in the cooler file.
+        mat = np.nan_to_num(mat, copy=False, nan=0)
+
+        if not self.balance:
+            # log transform
+            mat = np.log2(mat + 1)
         # maximum clip at a certain quantile
         # mat = np.clip(mat, a_min=0, a_max=self.max_hic_clip)
         # quantile = np.quantile(mat, self.max_hic_clip_quantile)
