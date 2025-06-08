@@ -24,6 +24,7 @@ wget -O tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool htt
 Default resolution of these two datasets is 2048, we will use a span size of 1048576 (2048 * 512) and a step size of  204800 (2048 * 100).
 
 ```bash
+conda activate epifold
 python paper/src/preprocess.py \
     --cool_file tmp/akita/data/cool_files/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool \
     --span_size 1_048_576 --step_size 204800 \
@@ -37,10 +38,17 @@ python paper/src/preprocess.py \
 # train the model
 python paper/src/train.py \
     --model_params paper/src/model_config_Akita.yaml \
-    --intervals_file tmp/akita/data/H1hESC_HiC_1MB/intervals.csv \
+    --intervals_file tmp/akita/data/H1hESC_MicroC_1MB_preprocessed/intervals.csv \
     --cool_file tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
-    --output_dir tmp/akita/data/H1hESC_HiC_1MB/EpiFold \
-    --window_size 1_048_576
+    --output_dir tmp/akita/EpiFold/H1hESC_MicroC_1MB \
+    --window_size 1_048_576 --devices 0,1
+
+python paper/src/train.py \
+    --model_params paper/src/model_config_Akita.yaml \
+    --intervals_file tmp/akita/data/HFF_MicroC_1MB_preprocessed/intervals.csv \
+    --cool_file tmp/akita/data/cool_files/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool \
+    --output_dir tmp/akita/EpiFold/HFF_MicroC_1MB \
+    --window_size 1_048_576 --devices 2,3
 
 ```
 

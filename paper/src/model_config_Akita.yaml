@@ -3,7 +3,7 @@
 # chunk_size: 5_000
 embedding_dim: 128
 encoder_params:
-    n_blocks: 10
+    n_blocks: 9
     stem_kernel_size: 15
     stem_channels: 64
     channel_init: 64
@@ -22,7 +22,7 @@ transformer_params:
     attn_dropout: 0.05
     ff_dropout: 0.05
 decoder_params:
-    n_blocks: 6
+    n_blocks: 7
     stem_channels: 128
     stem_kernel_size: 5
     channel_init: 64
