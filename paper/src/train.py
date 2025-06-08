@@ -323,7 +323,7 @@ def main():
         f"Decoder receptive field: {lighting_model.model.decoder.tower.receptive_field}"
     )
     logger.info(
-        f"Embedding length for each chunk before projection: {lighting_model.model.proj.in_features}"
+        f"Embedding length for each chunk before projection: {lighting_model.model.encoder_output_seq_len}"
     )
 
     # train the model

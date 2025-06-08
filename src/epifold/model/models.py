@@ -81,10 +81,15 @@ class EpiFoldModel(nn.Module):
         #     ),
         #     # nn.ReLU(),
         # )
+        self.encoder_output_seq_len = (
+            self.seq_encoder.output_seq_len * self.seq_encoder.out_channels
+        )
         self.proj = nn.Linear(
             in_features=self.seq_encoder.output_seq_len * self.seq_encoder.out_channels,
             out_features=embedding_dim,
         )
+
+        self.proj = nn.AdaptiveMaxPool1d(output_size=embedding_dim)
 
         transformer_params["in_channels"] = embedding_dim
         self.transformer_tower = grelu.model.blocks.TransformerTower(
