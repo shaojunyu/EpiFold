@@ -89,7 +89,7 @@ def init_args() -> argparse.Namespace:
     parser.add_argument(
         "--batch_size",
         type=int,
-        default=2,
+        default=4,
         help="batch size",
     )
     parser.add_argument(
@@ -144,7 +144,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
         val = val.sample(frac=0.1, random_state=42)
         test = test.sample(frac=0.1, random_state=42)
 
-    train_ds = epifold.data.dataset.GenomeInteractionDataset(
+    train_ds = epifold.data.dataset.ChromatinInteractionDataset(
         intervals=train,
         cool_file=args.cool_file,
         resolution=args.resolution,
@@ -154,7 +154,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
         bigwig_signal_max_clip=None,
     )
 
-    test_ds = epifold.data.dataset.GenomeInteractionDataset(
+    test_ds = epifold.data.dataset.ChromatinInteractionDataset(
         intervals=test,
         cool_file=args.cool_file,
         resolution=args.resolution,
@@ -164,7 +164,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
         bigwig_signal_max_clip=None,
     )
 
-    val_ds = epifold.data.dataset.GenomeInteractionDataset(
+    val_ds = epifold.data.dataset.ChromatinInteractionDataset(
         intervals=val,
         cool_file=args.cool_file,
         resolution=args.resolution,
@@ -323,7 +323,7 @@ def main():
         f"Decoder receptive field: {lighting_model.model.decoder.tower.receptive_field}"
     )
     logger.info(
-        f"Embedding length for each chunk: {lighting_model.model.proj.in_features}"
+        f"Embedding length for each chunk before projection: {lighting_model.model.proj.in_features}"
     )
 
     # train the model

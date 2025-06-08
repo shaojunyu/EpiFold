@@ -1,17 +1,17 @@
 import grelu
-from torch.utils.data import Dataset
-from typing import List, Union, Optional
+import torch
 import cooler
-import pandas as pd
-import numpy as np
 import grelu.sequence.format
 import grelu.io.bigwig
-import torch
+import pandas as pd
+import numpy as np
+from torch.utils.data import Dataset
+from typing import List, Union, Optional
 
 
 # TODO: data augmentation
 # TODO: hic data normalization
-class GenomeInteractionDataset(Dataset):
+class ChromatinInteractionDataset(Dataset):
     """
     A dataset class for multi-omics data.
     Args:
