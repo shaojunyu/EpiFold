@@ -195,26 +195,29 @@ class EpiFoldLightning(pl.LightningModule):
 
     def configure_optimizers(self):
         optimizer = torch.optim.Adam(
-            self.parameters(), lr=self.train_params["learning_rate"]
+            self.parameters(), lr=self.train_params["learning_rate"], weight_decay=0
         )
+        scheduler = 
+        # return {"optimizer": optimizer, "lr_scheduler": scheduler_config}
+
         # add scheduler if specified
-        if len(self.scheduler_params) > 0:
-            if self.scheduler_params["scheduler"] == "cosine":
-                scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-                    T_max=self.scheduler_params["T_max"],
-                    optimizer=optimizer,
-                    eta_min=self.scheduler_params["eta_min"],
-                )
-            elif self.scheduler_params["scheduler"] == "step":
-                scheduler = torch.optim.lr_scheduler.StepLR(
-                    optimizer=optimizer,
-                    step_size=self.scheduler_params["step_size"],
-                    gamma=self.scheduler_params["gamma"],
-                )
-            else:
-                raise NotImplementedError(
-                    f"Scheduler {self.scheduler_params['scheduler']} not implemented"
-                )
-            return {"optimizer": optimizer, "lr_scheduler": scheduler}
-        else:
-            return optimizer
+        # if len(self.scheduler_params) > 0:
+        #     if self.scheduler_params["scheduler"] == "cosine":
+        #         scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+        #             T_max=self.scheduler_params["T_max"],
+        #             optimizer=optimizer,
+        #             eta_min=self.scheduler_params["eta_min"],
+        #         )
+        #     elif self.scheduler_params["scheduler"] == "step":
+        #         scheduler = torch.optim.lr_scheduler.StepLR(
+        #             optimizer=optimizer,
+        #             step_size=self.scheduler_params["step_size"],
+        #             gamma=self.scheduler_params["gamma"],
+        #         )
+        #     else:
+        #         raise NotImplementedError(
+        #             f"Scheduler {self.scheduler_params['scheduler']} not implemented"
+        #         )
+        #     return {"optimizer": optimizer, "lr_scheduler": scheduler}
+        # else:
+        #     return optimizer
