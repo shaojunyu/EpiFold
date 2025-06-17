@@ -101,7 +101,7 @@ def init_args() -> argparse.Namespace:
     parser.add_argument(
         "--learning_rate",
         type=float,
-        default=1e-3,
+        default=3e-4,
         help="learning rate",
     )
     parser.add_argument(
@@ -141,9 +141,9 @@ def init_dataset(args: argparse.Namespace) -> dict:
     if args.debug:
         print("Debug mode: using a small subset of the data")
         train = train.sample(frac=0.2, random_state=42)
-        val = val.sample(frac=0.1, random_state=42)
-        test = test.sample(frac=0.1, random_state=42)
-
+        val = val.sample(frac=0.2, random_state=42)
+        test = test.sample(frac=0.2, random_state=42)
+    print("args.balance:", args.balance)
     train_ds = epifold.data.dataset.ChromatinInteractionDataset(
         intervals=train,
         cool_file=args.cool_file,
@@ -295,12 +295,14 @@ def main():
         "max_epochs": args.max_epochs,
         "output_dir": args.output_dir,
         "checkpoint": True,
+        "early_stopping": True,
+        "patience": 10,
     }
 
     scheduler_params = {
-        "scheduler": "cosine",
-        "T_max": 10,
-        "eta_min": 1e-5,
+        "scheduler": "step",
+        "step_size": 5,
+        "gamma": 0.2,
     }
     # scheduler_params = {}
 
