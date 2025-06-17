@@ -89,7 +89,7 @@ class EpiFoldModel(nn.Module):
             out_features=embedding_dim,
         )
 
-        self.proj = nn.AdaptiveMaxPool1d(output_size=embedding_dim)
+        # self.proj = nn.AdaptiveMaxPool1d(output_size=embedding_dim)
 
         transformer_params["in_channels"] = embedding_dim
         self.transformer_tower = grelu.model.blocks.TransformerTower(
