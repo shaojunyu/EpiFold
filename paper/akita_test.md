@@ -35,13 +35,30 @@ python paper/src/preprocess.py \
     --span_size 1_048_576 --step_size 204800 \
     --output_dir tmp/akita/data/H1hESC_MicroC_1MB_preprocessed
 
-# train the model
+python paper/src/preprocess.py \
+    --cool_file tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
+    --span_size 2097152 --step_size 409600 \
+    --output_dir tmp/akita/data/H1hESC_MicroC_2MB_preprocessed
+
+# train the model on the 1MB long range data
 python paper/src/train.py \
     --model_params paper/src/model_config_Akita.yaml \
     --intervals_file tmp/akita/data/H1hESC_MicroC_1MB_preprocessed/intervals.csv \
     --cool_file tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
     --output_dir tmp/akita/EpiFold/H1hESC_MicroC_1MB \
+    --max_epochs 30 \
+    --debug \
     --window_size 1_048_576 --devices 0,1
+
+# train the model on the 2MB long range data
+python paper/src/train.py \
+    --model_params paper/src/model_config_Akita.yaml \
+    --intervals_file tmp/akita/data/H1hESC_MicroC_2MB_preprocessed/intervals.csv \
+    --cool_file tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
+    --output_dir tmp/akita/EpiFold/H1hESC_MicroC_2MB \
+    --max_epochs 30 \
+    --window_size 2_097_152 --devices 0,1
+
 
 python paper/src/train.py \
     --model_params paper/src/model_config_Akita.yaml \
