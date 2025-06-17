@@ -1,23 +1,20 @@
-# input_seq_len: 4_000_000
-# input_channels: 5
-# chunk_size: 5_000
 embedding_dim: 128
 encoder_params:
-    n_blocks: 9
+    n_blocks: 8
     stem_kernel_size: 15
     stem_channels: 64
     channel_init: 64
     kernel_size: 5
     norm: True
-    pool_func: "attn"
+    pool_func: "max"
     pool_size: 2
     residual: True
 transformer_params:
     n_blocks: 1
     n_heads: 8
-    n_pos_features: 32
-    key_len: 64
-    value_len: 64
+    n_pos_features: 64
+    key_len: 128
+    value_len: 128
     pos_dropout: 0.01
     attn_dropout: 0.05
     ff_dropout: 0.05
