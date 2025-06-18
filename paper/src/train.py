@@ -314,8 +314,8 @@ def main():
 
     scheduler_params = {
         "warmup_epochs": 5,
-        "T_max": 10,
-        "eta_min": 1e-6,
+        "T_max": args.max_epochs,
+        "eta_min": 0,
     }
 
     # create the model
