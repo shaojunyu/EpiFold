@@ -2,12 +2,18 @@
 
 - [https://github.com/tanjimin/C.Origami](https://github.com/tanjimin/C.Origami)
 
+## Setup Env
+
 ```bash
 # add C.Origami to our code, repo, used for testing
 git clone https://github.com/tanjimin/C.Origami.git paper/C.Origami_test
 cd paper/C.Origami_test
 git checkout e0c26c63623896cd666bcb6bd3ecf64196d73116 # lastest commit as of 2025
 rm -rf .git
+
+conda create -n corigami python=3.9
+conda activate corigami
+pip install torch==1.12.0 torchvision==0.13.0 pandas==1.3.0 matplotlib==3.3.2 pybigwig==0.3.18 omegaconf==2.1.1 tqdm==4.64.0
 
 conda activate corigami
 export PYTHONPATH=$PYTHONPATH:`pwd`/paper/C.Origami_test/src
