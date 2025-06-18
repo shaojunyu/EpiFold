@@ -197,8 +197,32 @@ class EpiFoldLightning(pl.LightningModule):
         optimizer = torch.optim.Adam(
             self.parameters(), lr=self.train_params["learning_rate"], weight_decay=0
         )
-        scheduler = 
-        # return {"optimizer": optimizer, "lr_scheduler": scheduler_config}
+        scheduler1 = torch.optim.lr_scheduler.ConstantLR(
+            optimizer=optimizer,
+            factor=1.0,
+            total_iters=self.scheduler_params["warmup_epochs"],
+        )
+        scheduler2 = torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer=optimizer,
+            T_max=self.scheduler_params["T_max"],
+            eta_min=self.scheduler_params["eta_min"],
+        )
+        scheduler = torch.optim.lr_scheduler.SequentialLR(
+            optimizer=optimizer,
+            schedulers=[scheduler1, scheduler2],
+            milestones=[self.scheduler_params["warmup_epochs"]],
+        )
+        return {
+            "optimizer": optimizer,
+            "lr_scheduler": {
+                "scheduler": scheduler,
+                "interval": "epoch",  # or 'epoch'
+                "monitor": "val_loss",  # metric to monitor
+                "strict": True,  # whether to enforce that the metric is available
+                "name": "WarmupCosineAnnealing",  # name of the scheduler
+                "frequency": 1,  # how often to call the scheduler
+            },
+        }
 
         # add scheduler if specified
         # if len(self.scheduler_params) > 0:

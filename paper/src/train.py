@@ -300,11 +300,10 @@ def main():
     }
 
     scheduler_params = {
-        "scheduler": "step",
-        "step_size": 5,
-        "gamma": 0.2,
+        "warmup_epochs": 5,
+        "T_max": 10,
+        "eta_min": 1e-6,
     }
-    # scheduler_params = {}
 
     # create the model
     lighting_model = epifold.lighting.EpiFoldLightning(
