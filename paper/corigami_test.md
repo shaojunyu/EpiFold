@@ -1,4 +1,56 @@
-# Test C.Origami model on our dataset
+# Compare the performance of Akita
+
+- ref paper: [Cell-type-specific prediction of 3D chromatin organization enables high-throughput in silico genetic screening](https://www.nature.com/articles/s41587-022-01612-8)
+- code repo: [C.Origami](https://github.com/tanjimin/C.Origami)
+
+## Download the C.Origami dataset
+
+- IMR90 cell-line
+    - HiC data: [processed mcool file from 4DN](https://data.4dnucleome.org/experiment-set-replicates/4DNES1ZEJNRU/)
+    - ATAC-seq data (from gtihub)
+    - CTCF ChIP-seq data (from gtihub)
+
+```bash
+mkdir -p tmp/corigami/data
+# Download IMR90 cell-line mcool file from 4DN website:
+# https://data.4dnucleome.org/experiment-set-replicates/4DNES1ZEJNRU/
+
+# download ATAC-seq & CTCF ChIP-seq data
+wget -O tmp/corigami/data/corigami_data.tar.gz "https://zenodo.org/record/7226561/files/corigami_data.tar.gz?download=1"
+
+tar -xzvf tmp/corigami/data/corigami_data.tar.gz -C tmp/corigami/data/
+```
+
+## Test our model on C.Origami dataset
+
+### Mcool file preprocessing
+
+```bash
+python paper/src/preprocess.py --cool_file tmp/corigami/data/4DNFIJTOIGOI.mcool --resolution 5000 --span_size 2_100_000 --step_size 500_000 --output_dir tmp/corigami/data/epifold_preprocessed_5k
+```
+
+### Train the model
+
+```bash
+python paper/src/train.py \
+    --model_params paper/src/model_config_corigami.yaml \
+    --intervals_file tmp/corigami/data/epifold_preprocessed_5k/intervals.csv \
+    --cool_file tmp/corigami/data/4DNFIJTOIGOI.mcool \
+    --bw_files tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/atac.bw,tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw \
+    --output_dir tmp/corigami/EpiFold/IMR90_HiC_2MB --devices 0,1 \
+    --window_size 2_100_000 --max_epochs 35
+
+```
+
+4. C.Origami model prediction
+
+```bash
+export PYTHONPATH=$PYTHONPATH:`pwd`/tmp/C.Origami/src
+python tmp/C.Origami/src/corigami/inference/prediction.py --out xx --celltype imr90  --model paper/data/corigami/corigami_data/model_weights/corigami_base.ckpt --seq paper/data/corigami/corigami_data/data/hg38/dna_sequence --ctcf paper/data/corigami/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw --atac paper/data/corigami/corigami_data/data/hg38/imr90/genomic_features/atac.bw --chr chr12 --start 77500000
+```
+
+
+## Test C.Origami model on our dataset
 
 - [https://github.com/tanjimin/C.Origami](https://github.com/tanjimin/C.Origami)
 
@@ -55,33 +107,4 @@ python paper/C.Origami_test/src/corigami/inference/prediction.py --out tmp/C.Ori
     --model checkpoints/models/epoch=9-step=2980.ckpt --seq tmp/C.Origami_test/DLD1-H3K27ac/hg38/dna_sequence --chr chr12 --start 77500000 \
     --ctcf tmp/C.Origami_test/DLD1-H3K27ac/hg38/DLD1/genomic_features/H3K27ac.bw \
     --atac tmp/C.Origami_test/DLD1-H3K27ac/hg38/DLD1/genomic_features/H3K27ac.bw
-```
-
-## Test our model on C.Origami dataset
-
-1. Download IMR90 cell-line mcool file from 4DN website: [https://data.4dnucleome.org/experiment-set-replicates/4DNES1ZEJNRU/](https://data.4dnucleome.org/experiment-set-replicates/4DNES1ZEJNRU/)
-
-2. Mcool file preprocessing
-
-```bash
-python paper/src/preprocess.py --mcool_file paper/data/corigami/4DNFIJTOIGOI.mcool --resolution 5000 --span_size 2_000_000 --step_size 500_000 --output_dir paper/data/corigami/IMR90_HiC_2MB
-```
-
-3. Train the model
-
-```bash
-python paper/src/train.py \
-    --model_params paper/src/model_config.yaml \
-    --intervals_file paper/data/corigami/IMR90_HiC_2MB/intervals.csv \
-    --mcool_file paper/data/corigami/4DNFIJTOIGOI.mcool \
-    --bw_files paper/data/corigami/corigami_data/data/hg38/imr90/genomic_features/atac.bw,paper/data/corigami/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw \
-    --output_dir tmp/experiment/IMR90_HiC_2MB --devices 0,1 \
-    --window_size 2_000_000
-```
-
-4. C.Origami model prediction
-
-```bash
-export PYTHONPATH=$PYTHONPATH:`pwd`/tmp/C.Origami/src
-python tmp/C.Origami/src/corigami/inference/prediction.py --out xx --celltype imr90  --model paper/data/corigami/corigami_data/model_weights/corigami_base.ckpt --seq paper/data/corigami/corigami_data/data/hg38/dna_sequence --ctcf paper/data/corigami/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw --atac paper/data/corigami/corigami_data/data/hg38/imr90/genomic_features/atac.bw --chr chr12 --start 77500000
 ```
