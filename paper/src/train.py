@@ -24,6 +24,10 @@ def init_args() -> argparse.Namespace:
     def list_of_files(value: str) -> list:
         """Convert a comma-separated string to a list of files."""
         return [x.strip().replace(" ", "") for x in value.split(",") if x.strip()]
+    
+    def list_of_transforms(value: str) -> list:
+        """Convert a comma-separated string to a list of transforms."""
+        return value.strip().replace(" ", "").split(",")
 
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -60,6 +64,11 @@ def init_args() -> argparse.Namespace:
         "--bw_files",
         type=list_of_files,
         help="path to chip-seq bigwig file, separate multiple files with commas",
+    )
+    parser.add_argument(
+        "--bw_transforms",
+        type=list_of_transforms,
+        help="transform to apply to the bigwig signal",
     )
     parser.add_argument(
         "--genome",
@@ -151,6 +160,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
         balance=args.balance,
         genome=args.genome,
         bigwig_files=args.bw_files,
+        bigwig_transforms=args.bw_transforms,
         bigwig_signal_max_clip=None,
     )
 
@@ -161,6 +171,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
         balance=args.balance,
         genome=args.genome,
         bigwig_files=args.bw_files,
+        bigwig_transforms=args.bw_transforms,
         bigwig_signal_max_clip=None,
     )
 
@@ -171,6 +182,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
         balance=args.balance,
         genome=args.genome,
         bigwig_files=args.bw_files,
+        bigwig_transforms=args.bw_transforms,
         bigwig_signal_max_clip=None,
     )
     return (train, val, test, train_ds, val_ds, test_ds, val_chroms, test_chroms)
@@ -229,6 +241,7 @@ def main():
         "balance": args.balance,
         "window_size": args.window_size,
         "bw_files": args.bw_files,
+        "bw_transforms": args.bw_transforms,
         "genome": args.genome,
         "resolution": train_ds.resolution,
         "use_fold": args.use_fold,

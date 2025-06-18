@@ -25,6 +25,8 @@ class ChromatinInteractionDataset(Dataset):
             The genome version of the Hi-C data.
         bigwig_files: Union[str, List[str]], optional
             The path to the bigwig files.
+        bigwig_transform: Union[str, List[str]], optional
+            The transform to apply to the bigwig signal.
         bigwig_signal_max_clip: Union[float, List[float]], optional
             The maximum value to clip the bigwig signal.
     """
@@ -40,6 +42,7 @@ class ChromatinInteractionDataset(Dataset):
         genome: str = "hg38",
         # optional epigenomic data
         bigwig_files: Optional[Union[str, List[str]]] = None,
+        bigwig_transforms: Optional[Union[str, List[str]]] = None,
         bigwig_signal_max_clip: Optional[Union[float, List[float]]] = None,
         # data augmentation
         max_seq_shift: int = 0,
@@ -66,6 +69,25 @@ class ChromatinInteractionDataset(Dataset):
             # cool file, use default resolution
             self.cool = cooler.Cooler(cool_file)
             self.resolution = int(self.cool.info["bin-size"])
+        
+        # transform functions, from str to numpy function
+        # Convert bigwig transform strings to functions
+        if bigwig_transforms is not None:
+            if isinstance(bigwig_transforms, str):
+                bigwig_transforms = [bigwig_transforms]
+            
+            self.bigwig_transforms = []
+            for transform in bigwig_transforms:
+                if transform == "log":
+                    self.bigwig_transforms.append(lambda x: np.log(x + 1))
+                elif transform == "sqrt":
+                    self.bigwig_transforms.append(lambda x: np.sqrt(x))
+                elif transform == "none" or transform is None:
+                    self.bigwig_transforms.append(lambda x: x)
+                else:
+                    raise ValueError(f"Unknown transform: {transform}")
+        else:
+            self.bigwig_transforms = None
 
     def fetch_region(self, region: str) -> np.ndarray:
         mat = self.cool.matrix(balance=self.balance).fetch(region)
@@ -108,14 +130,16 @@ class ChromatinInteractionDataset(Dataset):
             bw_signal = grelu.io.bigwig.read_bigwig(
                 df, self.bigwig_files, aggfunc=None
             )[0]
-            # tmp code for atac
-            bw_signal[0] = np.log(bw_signal[0] + 1)
+            # apply transform
+            if self.bigwig_transforms is not None:
+                for i, transform in enumerate(self.bigwig_transforms):
+                    bw_signal[i] = transform(bw_signal[i])
             # bw_signal is a numpy array of shape (n_bigwig, seq_length)
             # TODO: bigwig_signal clip & normalization
-            if self.bigwig_signal_max_clip is not None:
-                bw_signal = np.clip(
-                    bw_signal, a_min=None, a_max=self.bigwig_signal_max_clip
-                )
+            # if self.bigwig_signal_max_clip is not None:
+            #     bw_signal = np.clip(
+            #         bw_signal, a_min=None, a_max=self.bigwig_signal_max_clip
+            #     )
             bw_signal = torch.tensor(bw_signal, dtype=torch.float32)
             seq = torch.cat([seq, bw_signal], dim=0)
 

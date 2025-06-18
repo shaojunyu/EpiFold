@@ -37,6 +37,7 @@ python paper/src/train.py \
     --intervals_file tmp/corigami/data/epifold_preprocessed_5k/intervals.csv \
     --cool_file tmp/corigami/data/4DNFIJTOIGOI.mcool \
     --bw_files tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/atac.bw,tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw \
+    --bw_transforms log,none \
     --output_dir tmp/corigami/EpiFold/IMR90_HiC_2MB --devices 0,1 \
     --window_size 2_100_000 --max_epochs 35
 
