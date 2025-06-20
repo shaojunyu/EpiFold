@@ -7,6 +7,7 @@ import pandas as pd
 import numpy as np
 from torch.utils.data import Dataset
 from typing import List, Union, Optional
+from .augment import get_multipliers, split_idx
 
 
 # TODO: data augmentation
@@ -45,7 +46,9 @@ class ChromatinInteractionDataset(Dataset):
         bigwig_transforms: Optional[Union[str, List[str]]] = None,
         bigwig_signal_max_clip: Optional[Union[float, List[float]]] = None,
         # data augmentation
-        max_seq_shift: int = 0,
+        rc: bool = False,  # reverse complement
+        max_seq_shift: int = 0,  # max shift of input DNA seq
+        seed: int = 0,  # random seed for data augmentation
     ):
         super().__init__()
         self.intervals = intervals
@@ -69,13 +72,13 @@ class ChromatinInteractionDataset(Dataset):
             # cool file, use default resolution
             self.cool = cooler.Cooler(cool_file)
             self.resolution = int(self.cool.info["bin-size"])
-        
+
         # transform functions, from str to numpy function
         # Convert bigwig transform strings to functions
         if bigwig_transforms is not None:
             if isinstance(bigwig_transforms, str):
                 bigwig_transforms = [bigwig_transforms]
-            
+
             self.bigwig_transforms = []
             for transform in bigwig_transforms:
                 if transform == "log":
@@ -89,7 +92,10 @@ class ChromatinInteractionDataset(Dataset):
         else:
             self.bigwig_transforms = None
 
+        self.augment(rc, max_seq_shift, seed)
+
     def fetch_region(self, region: str) -> np.ndarray:
+        """Fetch chromatin contact data at a region"""
         mat = self.cool.matrix(balance=self.balance).fetch(region)
 
         # Replace NaN values with zero, previous step may introduce NaNs when using balance
@@ -112,18 +118,49 @@ class ChromatinInteractionDataset(Dataset):
     def __len__(self):
         return len(self.intervals)
 
+    def augment(self, rc: bool, max_seq_shift: int, seed: int):
+        """generate augmentation config"""
+        multipliers = get_multipliers(rc, max_seq_shift)
+        # set seed
+        np.random.seed(seed)
+        augmentation = []
+        for i in range(len(self.intervals)):
+            # 随机选择一个multiplier
+            aug_idx = np.random.randint(np.prod(multipliers))
+            aug_config = split_idx(aug_idx, multipliers)
+            # aug_config is a list of 2 int, [rc, seq_shift]
+            rc, seq_shift = aug_config
+            # 将范围从[0, max_seq_shift]转换为[-max_shift, max_shift]
+            seq_shift = seq_shift - max_seq_shift
+            augmentation.append([rc, seq_shift])
+
+        self.augmentation = augmentation
+
     def __getitem__(self, idx):
         # seq is a pandas DataFrame with columns: chrom, start, end
         # only one row
         df = self.intervals.iloc[[idx]]
-        region = "{}:{}-{}".format(
-            df.chrom.values[0], df.start.values[0], df.end.values[0]
-        )
+        chrom = df.chrom.values[0]
+        start = df.start.values[0]
+        end = df.end.values[0]
+
+        # apply data augmentation
+        rc, seq_shift = self.augmentation[idx]
+        if seq_shift != 0:
+            start += seq_shift
+            end += seq_shift
+        region = "{}:{}-{}".format(chrom, start, end)
+        # print(region, rc)
         seq = grelu.sequence.format.convert_input_type(
             df, "indices", genome=self.genome
         )
+        # apply reverse complement
+        if rc:
+            seq = grelu.sequence.utils.reverse_complement(seq, input_type = "indices")
+
         # One-hot encode
         seq = grelu.sequence.format.indices_to_one_hot(seq)[0]
+
         label = torch.tensor(self.fetch_region(region), dtype=torch.float32)
 
         if self.bigwig_files is not None:
