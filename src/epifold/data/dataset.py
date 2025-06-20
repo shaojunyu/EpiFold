@@ -124,6 +124,7 @@ class ChromatinInteractionDataset(Dataset):
         np.random.seed(seed)
         augmentation = []
         for i in range(len(self.intervals)):
+            chrom, start, end = self.intervals.iloc[i].values[0:3]
             # 随机选择一个multiplier
             aug_idx = np.random.randint(np.prod(multipliers))
             aug_config = split_idx(aug_idx, multipliers)
@@ -131,9 +132,20 @@ class ChromatinInteractionDataset(Dataset):
             rc, seq_shift = aug_config
             # 将范围从[0, max_seq_shift]转换为[-max_shift, max_shift]
             seq_shift = seq_shift - max_seq_shift
-            augmentation.append([rc, seq_shift])
 
-        self.augmentation = augmentation
+            new_start = start + seq_shift
+            new_end = end + seq_shift
+            # df = pd.DataFrame({"chrom": [chrom], "start": [new_start], "end": [new_end]})
+            # df = grelu.data.preprocess.filter_chrom_ends(df, self.genome)
+            # if len(df) == 0:
+            #     new_start = start
+            #     new_end = end
+            if new_start < 0:
+                new_start = start
+                new_end = end
+            augmentation.append([rc, seq_shift, new_start, new_end])
+
+        self.augmentation = pd.DataFrame(augmentation, columns=["rc", "seq_shift", "new_start", "new_end"])
 
     def __getitem__(self, idx):
         # seq is a pandas DataFrame with columns: chrom, start, end
@@ -142,16 +154,21 @@ class ChromatinInteractionDataset(Dataset):
         chrom = df.chrom.values[0]
         start = df.start.values[0]
         end = df.end.values[0]
-
-        # apply data augmentation
-        rc, seq_shift = self.augmentation[idx]
-        if seq_shift != 0:
-            start += seq_shift
-            end += seq_shift
         region = "{}:{}-{}".format(chrom, start, end)
+
+        # augmentation config
+        aug = self.augmentation.iloc[idx]
+        rc = aug.rc
+        new_start = aug.new_start
+        new_end = aug.new_end
+
         # print(region, rc)
         seq = grelu.sequence.format.convert_input_type(
-            df, "indices", genome=self.genome
+            pd.DataFrame({
+                "chrom": [chrom],
+                "start": [new_start],
+                "end": [new_end]
+            }), "indices", genome=self.genome
         )
         # apply reverse complement
         if rc:
@@ -160,6 +177,7 @@ class ChromatinInteractionDataset(Dataset):
         # One-hot encode
         seq = grelu.sequence.format.indices_to_one_hot(seq)[0]
 
+        # label uses old regions
         label = torch.tensor(self.fetch_region(region), dtype=torch.float32)
 
         if self.bigwig_files is not None:
