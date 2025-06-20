@@ -33,4 +33,3 @@ python3 -c "import torch; print(torch.version.cuda)"
 - [ ] lora, quantization, pruning?
 
 - [ ] Heterogeneous input channels (DNA + CHIP-seq + ATAC-seq). Normalization issue.
-- [ ] multiple learning rate schedulers: constant (for warmup), + cosine (SequentialLR)
