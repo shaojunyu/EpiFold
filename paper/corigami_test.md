@@ -57,8 +57,30 @@ srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:2 -c 24 --mem 240G  -J co
 4. C.Origami model prediction
 
 ```bash
-export PYTHONPATH=$PYTHONPATH:`pwd`/tmp/C.Origami/src
-python tmp/C.Origami/src/corigami/inference/prediction.py --out xx --celltype imr90  --model paper/data/corigami/corigami_data/model_weights/corigami_base.ckpt --seq paper/data/corigami/corigami_data/data/hg38/dna_sequence --ctcf paper/data/corigami/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw --atac paper/data/corigami/corigami_data/data/hg38/imr90/genomic_features/atac.bw --chr chr12 --start 77500000
+export PYTHONPATH=$PYTHONPATH:`pwd`/tmp/corigami/code/src
+for start in `cat tmp/corigami/EpiFold/IMR90_HiC_2MB_4/test.csv | grep chr11 | cut -f2 -d,`
+do
+    echo $start
+    python tmp/corigami/code/src/corigami/inference/prediction.py \
+     --out tmp/corigami/prediction/imr90 \
+     --celltype imr90 \
+     --model tmp/corigami/data/corigami_data/model_weights/corigami_base.ckpt \
+     --seq tmp/corigami/data/corigami_data/data/hg38/dna_sequence \
+     --ctcf tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw \
+     --atac tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/atac.bw \
+     --chr chr11 --start $start
+done
+
+
+
+python tmp/corigami/code/src/corigami/inference/prediction.py \
+ --out tmp/corigami/prediction/imr90 \
+ --celltype imr90 \
+ --model tmp/corigami/data/corigami_data/model_weights/corigami_base.ckpt \
+ --seq tmp/corigami/data/corigami_data/data/hg38/dna_sequence \
+ --ctcf tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw \
+ --atac tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/atac.bw \
+ --chr chr11 --start 500000
 ```
 
 
@@ -70,8 +92,8 @@ python tmp/C.Origami/src/corigami/inference/prediction.py --out xx --celltype im
 
 ```bash
 # add C.Origami to our code, repo, used for testing
-git clone https://github.com/tanjimin/C.Origami.git paper/C.Origami_test
-cd paper/C.Origami_test
+git clone https://github.com/tanjimin/C.Origami.git tmp/corigami/code
+cd tmp/corigami/code
 git checkout e0c26c63623896cd666bcb6bd3ecf64196d73116 # lastest commit as of 2025
 rm -rf .git
 
@@ -80,7 +102,7 @@ conda activate corigami
 pip install torch==1.12.0 torchvision==0.13.0 pandas==1.3.0 matplotlib==3.3.2 pybigwig==0.3.18 omegaconf==2.1.1 tqdm==4.64.0
 
 conda activate corigami
-export PYTHONPATH=$PYTHONPATH:`pwd`/paper/C.Origami_test/src
+export PYTHONPATH=$PYTHONPATH:`pwd`/tmp/corigami/code/src
 
 # preprocess H3K27ac data
 python paper/C.Origami_test/src/corigami/preprocessing/cool2npy.py --no-balance paper/data/hichip/cool/DLD1-H3K27ac_231113.mcool paper/C.Origami_test/DLD1-H3K27ac/DLD1/hic_matrix
