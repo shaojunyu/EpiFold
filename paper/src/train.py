@@ -24,7 +24,7 @@ def init_args() -> argparse.Namespace:
     def list_of_files(value: str) -> list:
         """Convert a comma-separated string to a list of files."""
         return [x.strip().replace(" ", "") for x in value.split(",") if x.strip()]
-    
+
     def list_of_transforms(value: str) -> list:
         """Convert a comma-separated string to a list of transforms."""
         return value.strip().replace(" ", "").split(",")
@@ -88,13 +88,25 @@ def init_args() -> argparse.Namespace:
         help="directory to save models",
         required=True,
     )
+    # data augmentation parameters
+    parser.add_argument(
+        "--rc",
+        action="store_true",
+        help="Enable reverse complement augmentation for traning data augmentation.",
+    )
+    parser.add_argument(
+        "--max_seq_shift",
+        type=int,
+        default=0,
+        help="Maximum shift of the sequence for traning data augmentation.",
+    )
+    # model training parameters
     parser.add_argument(
         "--use_fold",
         type=str,
         default="fold0",
         help="fold to use for training",
     )
-    # model training parameters
     parser.add_argument(
         "--batch_size",
         type=int,
@@ -162,6 +174,8 @@ def init_dataset(args: argparse.Namespace) -> dict:
         bigwig_files=args.bw_files,
         bigwig_transforms=args.bw_transforms,
         bigwig_signal_max_clip=None,
+        rc=args.rc,
+        max_seq_shift=args.max_seq_shift,
     )
 
     test_ds = epifold.data.dataset.ChromatinInteractionDataset(
@@ -251,6 +265,10 @@ def main():
         "val_chroms": val_chroms,
         "test_chroms": test_chroms,
         # "bw_max_clip": bw_max_clip,
+        "augmentation": {
+            "rc": args.rc,
+            "max_seq_shift": args.max_seq_shift,
+        },
     }
 
     # load model params from file if provided
