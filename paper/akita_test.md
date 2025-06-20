@@ -46,9 +46,8 @@ python paper/src/train.py \
     --intervals_file tmp/akita/data/H1hESC_MicroC_1MB_preprocessed/intervals.csv \
     --cool_file tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
     --output_dir tmp/akita/EpiFold/H1hESC_MicroC_1MB \
-    --max_epochs 30 \
-    --debug \
-    --window_size 1_048_576 --devices 0,1
+    --max_epochs 50 \
+    --window_size 1_048_576
 
 # train the model on the 2MB long range data
 python paper/src/train.py \
@@ -59,21 +58,23 @@ python paper/src/train.py \
     --max_epochs 30 \
     --window_size 2_097_152 --devices 0,1
 
-
 python paper/src/train.py \
     --model_params paper/src/model_config_Akita.yaml \
     --intervals_file tmp/akita/data/HFF_MicroC_1MB_preprocessed/intervals.csv \
     --cool_file tmp/akita/data/cool_files/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool \
     --output_dir tmp/akita/EpiFold/HFF_MicroC_1MB \
-    --window_size 1_048_576 --devices 2,3
+    --window_size 1_048_576 --max_epochs 50
 
 ```
 
-
+## Predict using the akita model
 
 ```bash
-git clone https://github.com/calico/basenji.git tmp/basenji
-cd tmp/basenji/manuscripts/akita
+git clone https://github.com/calico/basenji.git tmp/akita/basenji
+cd tmp/akita/basenji
+conda env create -f environment.yml
+conda install tensorflow-gpu
+python setup.py develop --no-deps
 
 # Download the data
 bash get_data.sh
