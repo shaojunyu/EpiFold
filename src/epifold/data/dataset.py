@@ -10,7 +10,6 @@ from typing import List, Union, Optional
 from .augment import get_multipliers, split_idx
 
 
-# TODO: data augmentation
 # TODO: hic data normalization
 class ChromatinInteractionDataset(Dataset):
     """
