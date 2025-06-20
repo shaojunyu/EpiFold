@@ -1,9 +1,9 @@
 embedding_dim: 128
 encoder_params:
     n_blocks: 8
-    stem_kernel_size: 15
-    stem_channels: 64
-    channel_init: 64
+    stem_kernel_size: 5
+    stem_channels: 96
+    channel_init: 96
     kernel_size: 5
     norm: True
     pool_func: "max"
@@ -21,13 +21,13 @@ transformer_params:
 decoder_params:
     n_blocks: 7
     stem_channels: 128
-    stem_kernel_size: 5
+    stem_kernel_size: 3
     channel_init: 64
-    kernel_size: 5
-    dilation_mult: 2
+    kernel_size: 3
+    dilation_mult: 1.75
     norm: True
     residual: True
-    dropout: 0.05
+    dropout: 0.1
     order: CNDRA
     
     
