@@ -32,15 +32,26 @@ python paper/src/preprocess.py --cool_file tmp/corigami/data/4DNFIJTOIGOI.mcool 
 ### Train the model
 
 ```bash
-python paper/src/train.py \
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 24 --mem 240G  -J corigami \
+    python paper/src/train.py \
     --model_params paper/src/model_config_corigami.yaml \
     --intervals_file tmp/corigami/data/epifold_preprocessed_5k/intervals.csv \
     --cool_file tmp/corigami/data/4DNFIJTOIGOI.mcool \
     --bw_files tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/atac.bw,tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw \
     --bw_transforms log,none \
-    --output_dir tmp/corigami/EpiFold/IMR90_HiC_2MB --devices 0,1 \
-    --window_size 2_100_000 --max_epochs 35
+    --output_dir tmp/corigami/EpiFold/IMR90_HiC_2MB_5 \
+    --window_size 2_100_000
 
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:2 -c 24 --mem 240G  -J corigami \
+    python paper/src/train.py \
+    --model_params paper/src/model_config_corigami.yaml \
+    --intervals_file tmp/corigami/data/epifold_preprocessed_5k/intervals.csv \
+    --cool_file tmp/corigami/data/4DNFIJTOIGOI.mcool \
+    --bw_files tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/atac.bw,tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw \
+    --output_dir tmp/corigami/EpiFold/IMR90_HiC_2MB_4 --devices 0,1 \
+    --window_size 2_100_000
+    
+# --bw_transforms log,none \
 ```
 
 4. C.Origami model prediction

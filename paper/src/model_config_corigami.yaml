@@ -12,7 +12,7 @@ encoder_params:
 transformer_params:
     n_blocks: 1
     n_heads: 8
-    n_pos_features: 32
+    n_pos_features: 64
     key_len: 64
     value_len: 64
     pos_dropout: 0.01
