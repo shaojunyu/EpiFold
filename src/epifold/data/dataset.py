@@ -39,6 +39,8 @@ class ChromatinInteractionDataset(Dataset):
         cool_file: str,
         resolution: int,
         balance: bool = False,
+        # ignore the first n diagonals
+        ignore_n_diags: int = 0,
         # genome information
         genome: str = "hg38",
         # optional epigenomic data
@@ -57,6 +59,7 @@ class ChromatinInteractionDataset(Dataset):
         super().__init__()
         self.intervals = intervals
         self.cool_file = cool_file
+        self.ignore_n_diags = ignore_n_diags
         self.resolution = resolution
         self.balance = balance
         self.genome = genome
@@ -118,6 +121,11 @@ class ChromatinInteractionDataset(Dataset):
         if not self.balance:
             # log transform
             mat = np.log2(mat + 1)
+        if self.ignore_n_diags > 0:
+            # ignore the first n diagonals
+            mat = np.triu(mat, k=self.ignore_n_diags)
+            mat = mat + mat.T
+
         # maximum clip at a certain quantile
         # mat = np.clip(mat, a_min=0, a_max=self.max_hic_clip)
         # quantile = np.quantile(mat, self.max_hic_clip_quantile)

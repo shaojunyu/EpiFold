@@ -61,6 +61,12 @@ def init_args() -> argparse.Namespace:
         help="whether to balance the Hi-C data",
     )
     parser.add_argument(
+        "--ignore_n_diags",
+        type=int,
+        default=0,
+        help="number of first diagonals to ignore in the Hi-C data",
+    )
+    parser.add_argument(
         "--bw_files",
         type=list_of_files,
         help="path to chip-seq bigwig file, separate multiple files with commas",
@@ -176,6 +182,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
         cool_file=args.cool_file,
         resolution=args.resolution,
         balance=args.balance,
+        ignore_n_diags=args.ignore_n_diags,
         genome=args.genome,
         bigwig_files=args.bw_files,
         bigwig_transforms=args.bw_transforms,
@@ -190,6 +197,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
         cool_file=args.cool_file,
         resolution=args.resolution,
         balance=args.balance,
+        ignore_n_diags=args.ignore_n_diags,
         genome=args.genome,
         bigwig_files=args.bw_files,
         bigwig_transforms=args.bw_transforms,
@@ -202,6 +210,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
         cool_file=args.cool_file,
         resolution=args.resolution,
         balance=args.balance,
+        ignore_n_diags=args.ignore_n_diags,
         genome=args.genome,
         bigwig_files=args.bw_files,
         bigwig_transforms=args.bw_transforms,
@@ -267,6 +276,7 @@ def main():
         "bw_transforms": args.bw_transforms,
         "genome": args.genome,
         "resolution": train_ds.resolution,
+        "ignore_n_diags": args.ignore_n_diags,
         "use_fold": args.use_fold,
         "train_size": len(train),
         "val_size": len(val),
