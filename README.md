@@ -33,3 +33,5 @@ python3 -c "import torch; print(torch.version.cuda)"
 - [ ] lora, quantization, pruning?
 
 - [ ] Heterogeneous input channels (DNA + CHIP-seq + ATAC-seq). Normalization issue.
+- [x] Add Crop to the dataset class, enable longer contexts.
+- [x] use observed_over_expected as dataset targets. (https://github.com/calico/basenji/blob/master/bin/akita_data_read.py)
