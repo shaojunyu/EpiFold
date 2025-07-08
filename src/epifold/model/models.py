@@ -148,9 +148,13 @@ class EpiFoldModel(nn.Module):
         x = torch.cat([x_i, x_j], dim=1)
 
         # 6. decode
-        x = self.decoder(x).squeeze(1) # (batch, length, length)
+        x = self.decoder(x).squeeze(1)  # (batch, length, length)
 
         # crop output
         if self.target_crop_size > 0:
-            x = x[:, self.target_crop_size : -self.target_crop_size, self.target_crop_size : -self.target_crop_size]
+            x = x[
+                :,
+                self.target_crop_size : -self.target_crop_size,
+                self.target_crop_size : -self.target_crop_size,
+            ]
         return x
