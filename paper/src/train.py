@@ -273,6 +273,7 @@ def main():
         "test_size": len(test),
         "val_chroms": val_chroms,
         "test_chroms": test_chroms,
+        "target_crop_size": args.target_crop_size,
         # "bw_max_clip": bw_max_clip,
         "augmentation": {
             "rc": args.rc,
