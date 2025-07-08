@@ -49,8 +49,8 @@ class ChromatinInteractionDataset(Dataset):
         bigwig_signal_max_clip: Optional[Union[float, List[float]]] = None,
         # crop
         target_crop_size: int = 0,
-        # ignore the first n diagonals
-        ignore_n_diags: int = 0,
+        # target data preprocessing
+        target_normalization: str = "log2",  # log2 or ove (observed over expected)
         # data augmentation
         rc: bool = False,  # reverse complement
         max_seq_shift: int = 0,  # max shift of input DNA seq
@@ -67,6 +67,7 @@ class ChromatinInteractionDataset(Dataset):
         self.bigwig_signal_max_clip = bigwig_signal_max_clip
         self.target_crop_size = target_crop_size
         self.ignore_n_diags = ignore_n_diags
+        self.target_normalization = target_normalization
 
         # whether in prediction mode
         self.prediction_mode = False
@@ -105,22 +106,26 @@ class ChromatinInteractionDataset(Dataset):
 
     def fetch_region(self, region: str) -> np.ndarray:
         """Fetch chromatin contact data at a region"""
-        mat = self.cool.matrix(balance=self.balance).fetch(region)
+        if self.target_normalization == "log2":
+            mat = self.cool.matrix(balance=self.balance).fetch(region)
+            mat = np.log2(mat + 1)
 
-        mat = adaptive_coarsegrain(
-            self.cool.matrix(balance=True).fetch(region),
-            self.cool.matrix(balance=False).fetch(region),
-            cutoff=2,
-        )
-        mat = observed_over_expected(mat, ~np.isnan(mat))[0]
+        elif self.target_normalization == "ove":
+            mat = adaptive_coarsegrain(
+                self.cool.matrix(balance=True).fetch(region),
+                self.cool.matrix(balance=False).fetch(region),
+                cutoff=2,
+            )
+            mat = observed_over_expected(mat, ~np.isnan(mat))[0]
+        else:
+            raise ValueError(
+                f"Unknown target normalization: {self.target_normalization}"
+            )
 
         # Replace NaN values with zero, previous step may introduce NaNs when using balance
         # or when the region is not present in the cooler file.
         mat = np.nan_to_num(mat, copy=False, nan=0)
 
-        if not self.balance:
-            # log transform
-            mat = np.log2(mat + 1)
         if self.ignore_n_diags > 0:
             # ignore the first n diagonals
             mat = np.triu(mat, k=self.ignore_n_diags)
@@ -131,11 +136,6 @@ class ChromatinInteractionDataset(Dataset):
         # quantile = np.quantile(mat, self.max_hic_clip_quantile)
         # if quantile > 0:
         #     mat = np.clip(mat, a_min=0, a_max=quantile)
-
-        if self.ignore_n_diags > 0:
-            # ignore the first n diagonals
-            mat = np.triu(mat, k=self.ignore_n_diags)
-            mat = mat + mat.T
 
         return mat
 

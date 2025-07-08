@@ -94,7 +94,7 @@ def init_args() -> argparse.Namespace:
         help="directory to save models",
         required=True,
     )
-    # data augmentation parameters
+    # data parameters
     parser.add_argument(
         "--rc",
         action="store_true",
@@ -111,6 +111,13 @@ def init_args() -> argparse.Namespace:
         type=int,
         default=0,
         help="Size of the target crop for output.",
+    )
+    parser.add_argument(
+        "--target_normalization",
+        type=str,
+        default="log2",
+        help="Normalization method for the target data. Options: 'log2' or 'ove' (observed over expected).",
+        choices=["log2", "ove"],
     )
     # model training parameters
     parser.add_argument(
@@ -173,8 +180,8 @@ def init_dataset(args: argparse.Namespace) -> dict:
     # for debugging
     if args.debug:
         print("Debug mode: using a small subset of the data")
-        train = train.sample(frac=0.2, random_state=42)
-        val = val.sample(frac=0.2, random_state=42)
+        train = train.sample(frac=0.5, random_state=42)
+        val = val.sample(frac=0.5, random_state=42)
         test = test.sample(frac=0.2, random_state=42)
     print("args.balance:", args.balance)
     train_ds = epifold.data.dataset.ChromatinInteractionDataset(
@@ -190,6 +197,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
         target_crop_size=args.target_crop_size,
         rc=args.rc,
         max_seq_shift=args.max_seq_shift,
+        target_normalization=args.target_normalization,
     )
 
     test_ds = epifold.data.dataset.ChromatinInteractionDataset(
@@ -203,6 +211,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
         bigwig_transforms=args.bw_transforms,
         bigwig_signal_max_clip=None,
         target_crop_size=args.target_crop_size,
+        target_normalization=args.target_normalization,
     )
 
     val_ds = epifold.data.dataset.ChromatinInteractionDataset(
@@ -216,6 +225,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
         bigwig_transforms=args.bw_transforms,
         bigwig_signal_max_clip=None,
         target_crop_size=args.target_crop_size,
+        target_normalization=args.target_normalization,
     )
     return (train, val, test, train_ds, val_ds, test_ds, val_chroms, test_chroms)
 
@@ -284,6 +294,7 @@ def main():
         "val_chroms": val_chroms,
         "test_chroms": test_chroms,
         "target_crop_size": args.target_crop_size,
+        "target_normalization": args.target_normalization,
         # "bw_max_clip": bw_max_clip,
         "augmentation": {
             "rc": args.rc,
