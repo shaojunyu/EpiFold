@@ -8,6 +8,7 @@ import numpy as np
 from torch.utils.data import Dataset
 from typing import List, Union, Optional
 from .augment import get_multipliers, split_idx
+from cooltools.lib.numutils import observed_over_expected, adaptive_coarsegrain
 
 
 # TODO: hic data normalization
@@ -102,6 +103,13 @@ class ChromatinInteractionDataset(Dataset):
     def fetch_region(self, region: str) -> np.ndarray:
         """Fetch chromatin contact data at a region"""
         mat = self.cool.matrix(balance=self.balance).fetch(region)
+
+        mat = adaptive_coarsegrain(
+            self.cool.matrix(balance=True).fetch(region),
+            self.cool.matrix(balance=False).fetch(region),
+            cutoff=2,
+        )
+        mat = observed_over_expected(mat, ~np.isnan(mat))[0]
 
         # Replace NaN values with zero, previous step may introduce NaNs when using balance
         # or when the region is not present in the cooler file.

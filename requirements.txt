@@ -9,3 +9,4 @@ cooler
 einops
 opt-einsum
 lxml
+cooltools
