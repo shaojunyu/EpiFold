@@ -26,6 +26,7 @@ class EpiFoldModel(nn.Module):
         # chunk parameters
         chunk_size: int = 5_000,  # size of the chunk
         embedding_dim: int = 256,  # size of the embedding for each chunk
+        target_crop_size: int = 0,
         encoder_params: dict = {
             "n_blocks": 9,
             "stem_kernel_size": 15,
@@ -63,6 +64,7 @@ class EpiFoldModel(nn.Module):
         self.input_channels = input_channels
         self.chunk_size = chunk_size
         self.embedding_dim = embedding_dim
+        self.target_crop_size = target_crop_size
 
         encoder_params["in_channels"] = input_channels
         encoder_params["input_seq_len"] = chunk_size
@@ -146,5 +148,9 @@ class EpiFoldModel(nn.Module):
         x = torch.cat([x_i, x_j], dim=1)
 
         # 6. decode
-        x = self.decoder(x).squeeze(1)
+        x = self.decoder(x).squeeze(1) # (batch, length, length)
+
+        # crop output
+        if self.target_crop_size > 0:
+            x = x[:, self.target_crop_size : -self.target_crop_size, self.target_crop_size : -self.target_crop_size]
         return x

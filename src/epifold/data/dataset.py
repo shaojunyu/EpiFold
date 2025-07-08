@@ -44,6 +44,8 @@ class ChromatinInteractionDataset(Dataset):
         bigwig_files: Optional[Union[str, List[str]]] = None,
         bigwig_transforms: Optional[Union[str, List[str]]] = None,
         bigwig_signal_max_clip: Optional[Union[float, List[float]]] = None,
+        # crop
+        target_crop_size: int = 0,
         # data augmentation
         rc: bool = False,  # reverse complement
         max_seq_shift: int = 0,  # max shift of input DNA seq
@@ -57,6 +59,7 @@ class ChromatinInteractionDataset(Dataset):
         self.genome = genome
         self.bigwig_files = bigwig_files
         self.bigwig_signal_max_clip = bigwig_signal_max_clip
+        self.target_crop_size = target_crop_size
 
         # whether in prediction mode
         self.prediction_mode = False
@@ -199,5 +202,9 @@ class ChromatinInteractionDataset(Dataset):
 
         if self.prediction_mode:
             return seq
+        
+        # crop transformer output
+        if self.target_crop_size > 0:
+            label = label[self.target_crop_size:-self.target_crop_size, self.target_crop_size:-self.target_crop_size]
 
         return seq, label

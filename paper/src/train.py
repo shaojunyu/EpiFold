@@ -100,6 +100,12 @@ def init_args() -> argparse.Namespace:
         default=0,
         help="Maximum shift of the sequence for traning data augmentation.",
     )
+    parser.add_argument(
+        "--target_crop_size",
+        type=int,
+        default=0,
+        help="Size of the target crop for output.",
+    )
     # model training parameters
     parser.add_argument(
         "--use_fold",
@@ -174,6 +180,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
         bigwig_files=args.bw_files,
         bigwig_transforms=args.bw_transforms,
         bigwig_signal_max_clip=None,
+        target_crop_size=args.target_crop_size,
         rc=args.rc,
         max_seq_shift=args.max_seq_shift,
     )
@@ -187,6 +194,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
         bigwig_files=args.bw_files,
         bigwig_transforms=args.bw_transforms,
         bigwig_signal_max_clip=None,
+        target_crop_size=args.target_crop_size,
     )
 
     val_ds = epifold.data.dataset.ChromatinInteractionDataset(
@@ -198,6 +206,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
         bigwig_files=args.bw_files,
         bigwig_transforms=args.bw_transforms,
         bigwig_signal_max_clip=None,
+        target_crop_size=args.target_crop_size,
     )
     return (train, val, test, train_ds, val_ds, test_ds, val_chroms, test_chroms)
 
@@ -283,6 +292,7 @@ def main():
         "input_channels": train_ds[0][0].shape[0],
         "chunk_size": train_ds.resolution,  # resolution of the Hi-C data
         "embedding_dim": 256,
+        "target_crop_size": args.target_crop_size,
         "encoder_params": {
             "n_blocks": 9,
             "stem_kernel_size": 15,
