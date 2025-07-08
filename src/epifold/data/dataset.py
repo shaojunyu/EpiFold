@@ -46,6 +46,8 @@ class ChromatinInteractionDataset(Dataset):
         bigwig_signal_max_clip: Optional[Union[float, List[float]]] = None,
         # crop
         target_crop_size: int = 0,
+        # ignore the first n diagonals
+        ignore_n_diags: int = 0,
         # data augmentation
         rc: bool = False,  # reverse complement
         max_seq_shift: int = 0,  # max shift of input DNA seq
@@ -60,6 +62,7 @@ class ChromatinInteractionDataset(Dataset):
         self.bigwig_files = bigwig_files
         self.bigwig_signal_max_clip = bigwig_signal_max_clip
         self.target_crop_size = target_crop_size
+        self.ignore_n_diags = ignore_n_diags
 
         # whether in prediction mode
         self.prediction_mode = False
@@ -113,8 +116,11 @@ class ChromatinInteractionDataset(Dataset):
         # if quantile > 0:
         #     mat = np.clip(mat, a_min=0, a_max=quantile)
 
-        # # scale to [0, 1]
-        # mat = (mat - mat.min()) / (mat.max() - mat.min())
+        if self.ignore_n_diags > 0:
+            # ignore the first n diagonals
+            mat = np.triu(mat, k=self.ignore_n_diags)
+            mat = mat + mat.T
+
         return mat
 
     def __len__(self):
@@ -148,7 +154,9 @@ class ChromatinInteractionDataset(Dataset):
                 new_end = end
             augmentation.append([rc, seq_shift, new_start, new_end])
 
-        self.augmentation = pd.DataFrame(augmentation, columns=["rc", "seq_shift", "new_start", "new_end"])
+        self.augmentation = pd.DataFrame(
+            augmentation, columns=["rc", "seq_shift", "new_start", "new_end"]
+        )
 
     def __getitem__(self, idx):
         # seq is a pandas DataFrame with columns: chrom, start, end
@@ -167,15 +175,13 @@ class ChromatinInteractionDataset(Dataset):
 
         # print(region, rc)
         seq = grelu.sequence.format.convert_input_type(
-            pd.DataFrame({
-                "chrom": [chrom],
-                "start": [new_start],
-                "end": [new_end]
-            }), "indices", genome=self.genome
+            pd.DataFrame({"chrom": [chrom], "start": [new_start], "end": [new_end]}),
+            "indices",
+            genome=self.genome,
         )
         # apply reverse complement
         if rc:
-            seq = grelu.sequence.utils.reverse_complement(seq, input_type = "indices")
+            seq = grelu.sequence.utils.reverse_complement(seq, input_type="indices")
 
         # One-hot encode
         seq = grelu.sequence.format.indices_to_one_hot(seq)[0]
@@ -202,9 +208,12 @@ class ChromatinInteractionDataset(Dataset):
 
         if self.prediction_mode:
             return seq
-        
+
         # crop transformer output
         if self.target_crop_size > 0:
-            label = label[self.target_crop_size:-self.target_crop_size, self.target_crop_size:-self.target_crop_size]
+            label = label[
+                self.target_crop_size : -self.target_crop_size,
+                self.target_crop_size : -self.target_crop_size,
+            ]
 
         return seq, label
