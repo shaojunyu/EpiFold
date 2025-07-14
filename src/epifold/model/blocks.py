@@ -105,6 +105,26 @@ class Conv1dTower(grelu.model.blocks.ConvTower):
 class Conv2dBlock(nn.Module):
     """
     2D Convolutional layer followed by optional activation and pooling.
+    Args:
+        in_channels: Number of input channels
+        out_channels: Number of output channels
+        kernel_size: Kernel width
+        stride: Stride of the convolution
+        padding: Padding for the convolution, can be an integer or "same"
+        dilation: Dilation for the convolution
+        act_func: Name of the activation function
+        bias: If True, add a learnable bias to the convolution
+        dropout: Dropout probability
+        norm: If True, apply batch norm
+        residual: If True, apply residual connection
+        order: A string representing the order in which operations are
+            to be performed on the input. For example, "CDNRA" means that the
+            operations will be performed in the order: convolution, dropout,
+            batch norm, residual addition, activation. Pooling is not included
+            as it is always performed last.
+        symmetric: If True, apply symmetric normalization to the output, forces
+            the output to be symmetric by averaging the output and its transpose.
+            This is useful for tasks where symmetry is desired.
     """
 
     def __init__(
@@ -121,6 +141,7 @@ class Conv2dBlock(nn.Module):
         norm: bool = True,
         residual: bool = True,
         order: str = "CDNRA",
+        symmetric: bool = False,
     ) -> None:
         super().__init__()
 
@@ -136,6 +157,7 @@ class Conv2dBlock(nn.Module):
         )
         self.order = order
         self.residual = residual
+        self.symmetric = symmetric
 
         # normalization layer
         if norm:
@@ -198,7 +220,8 @@ class Conv2dBlock(nn.Module):
             elif layer == "R":
                 if self.residual:
                     x = torch.add(x, x_input)
-
+        if self.symmetric:
+            x = ((x + x.transpose(-1, -2)) / 2).contiguous()
         return x
 
 
@@ -220,6 +243,7 @@ class Conv2dTower(nn.Module):
         residual: bool = True,
         dropout: float = 0.0,
         order: str = "CDNRA",
+        symmetric: bool = False,
     ):
         super().__init__()
         self.blocks = nn.ModuleList()
@@ -236,6 +260,7 @@ class Conv2dTower(nn.Module):
                 residual=False,
                 dropout=False,
                 padding=padding,
+                symmetric=symmetric,
             )
         )
 
@@ -256,6 +281,7 @@ class Conv2dTower(nn.Module):
                     dropout=dropout,
                     order=order,
                     padding=padding,
+                    symmetric=symmetric,
                 )
             )
 
