@@ -8,7 +8,12 @@ import numpy as np
 from torch.utils.data import Dataset
 from typing import List, Union, Optional
 from .augment import get_multipliers, split_idx
-from cooltools.lib.numutils import observed_over_expected, adaptive_coarsegrain
+from cooltools.lib.numutils import (
+    observed_over_expected,
+    adaptive_coarsegrain,
+    set_diag,
+    interp_nan
+)
 
 
 # TODO: hic data normalization
@@ -111,12 +116,28 @@ class ChromatinInteractionDataset(Dataset):
             mat = np.log2(mat + 1)
 
         elif self.target_normalization == "ove":
-            mat = adaptive_coarsegrain(
-                self.cool.matrix(balance=True).fetch(region),
+            mat = self.cool.matrix(balance=True).fetch(region)
+
+            # clip the diagonal values to the median of the diagonal
+            clipval = np.nanmedian(np.diag(mat, self.ignore_n_diags))
+            for i in range(-self.ignore_n_diags + 1, self.ignore_n_diags):
+                set_diag(mat, clipval, i)
+            mat = np.clip(mat, 0, clipval)
+
+            smoothed = adaptive_coarsegrain(
+                mat,
                 self.cool.matrix(balance=False).fetch(region),
                 cutoff=2,
+                max_levels=8,
             )
-            mat = observed_over_expected(mat, ~np.isnan(mat))[0]
+            ove = observed_over_expected(smoothed, ~np.isnan(smoothed))[0]
+            ove = np.log(ove)
+            clip = 2
+            ove = np.clip(ove, -clip, clip)
+            ove = interp_nan(ove)
+            for i in range(-self.ignore_n_diags + 1, self.ignore_n_diags):
+                set_diag(ove, 0, i)
+            return ove
         else:
             raise ValueError(
                 f"Unknown target normalization: {self.target_normalization}"
@@ -124,12 +145,12 @@ class ChromatinInteractionDataset(Dataset):
 
         # Replace NaN values with zero, previous step may introduce NaNs when using balance
         # or when the region is not present in the cooler file.
-        mat = np.nan_to_num(mat, copy=False, nan=0)
+        # mat = np.nan_to_num(mat, copy=False, nan=0)
 
-        if self.ignore_n_diags > 0:
-            # ignore the first n diagonals
-            mat = np.triu(mat, k=self.ignore_n_diags)
-            mat = mat + mat.T
+        # if self.ignore_n_diags > 0:
+        #     # ignore the first n diagonals
+        #     mat = np.triu(mat, k=self.ignore_n_diags)
+        #     mat = mat + mat.T
 
         # maximum clip at a certain quantile
         # mat = np.clip(mat, a_min=0, a_max=self.max_hic_clip)
