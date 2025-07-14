@@ -2,8 +2,112 @@ import torch
 import torch.nn as nn
 from collections import OrderedDict
 from einops import rearrange
-from .blocks import Conv2dTower, Conv1dTower
+from .blocks import Conv2dTower, Conv1dTower, Conv2dBlock
 import grelu.model.blocks
+
+
+class AkitaModel(nn.Module):
+    """
+    Akita model
+    Args:
+    """
+
+    def __init__(self) -> None:
+        super(AkitaModel, self).__init__()
+        self.m1 = Conv1dTower(
+            in_channels=4,
+            input_seq_len=1_048_576,
+            n_blocks=12,
+            stem_kernel_size=11,
+            stem_channels=96,
+            channel_init=96,
+            kernel_size=5,
+            norm=True,
+            pool_func="max",
+            pool_size=2,
+            residual=False,
+            order="ACNDR",
+        )
+        self.m2 = Conv1dTower(
+            in_channels=96,
+            input_seq_len=1024,
+            stem_channels=48,
+            stem_kernel_size=3,
+            channel_init=48,
+            kernel_size=3,
+            dilation_mult=1.75,
+            n_blocks=8,
+            norm=True,
+            residual=True,
+            order="ACNDR",
+        )
+        self.m3 = grelu.model.blocks.ConvBlock(
+            in_channels=48,
+            out_channels=64,
+            kernel_size=3,
+            norm=True,
+            residual=False,
+            order="ACNDR",
+        )
+
+        self.m4 = Conv2dBlock(in_channels=64, out_channels=48, kernel_size=3)
+        self.m5 = Conv2dTower(
+            in_channels=48,
+            stem_channels=48,
+            stem_kernel_size=3,
+            channel_init=48,
+            n_blocks=6,
+            kernel_size=3,
+            dilation_mult=1.75,
+            order="ACNDR",
+            residual=True,
+            norm=True,
+            dropout=0.1,
+        )
+        self.m6 = Conv2dBlock(
+            in_channels=48,
+            out_channels=1,
+            kernel_size=1,
+        )
+
+    def forward(self, x) -> torch.Tensor:
+        """
+        Forward pass of the Akita model.
+        Args:
+            x: Input tensor.
+        Returns:
+            Output tensor after processing through the model.
+        """
+        x = self.m1(x)
+        x = self.m2(x)
+        x = self.m3(x)
+        # oned = x
+        batch_size, features, seq_len = x.shape
+        # Create copies of the input tensor for all positions
+        twod1 = x.repeat(1, seq_len, 1)
+        twod1 = twod1.view(batch_size, seq_len, seq_len, features)
+        # Transpose the second and third dimensions to get the j vectors
+        twod2 = twod1.permute(0, 2, 1, 3)
+
+        twod1 = twod1.unsqueeze(-1)
+        twod2 = twod2.unsqueeze(-1)
+        twod = torch.cat([twod1, twod2], dim=-1)
+        twod = torch.mean(twod, dim=-1)
+        twod = twod.permute(0, 3, 1, 2)  # (B, F, L, L)
+
+        x = self.m4(twod)
+        x = self.m5(x)
+        x = self.m6(x)
+
+        # crop
+        x = x.squeeze(1)  # (B, L, L)
+        x = x[
+            :,
+            16:-16,
+            16:-16,
+        ]  # Assuming the model expects a crop of 16 on each side
+
+        return x
 
 
 class EpiFoldModel(nn.Module):
@@ -149,6 +253,8 @@ class EpiFoldModel(nn.Module):
 
         # 6. decode
         x = self.decoder(x).squeeze(1)  # (batch, length, length)
+        # force x to be symmetric
+        x = (x + x.transpose(-1, -2)) / 2
 
         # crop output
         if self.target_crop_size > 0:

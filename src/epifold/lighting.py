@@ -1,7 +1,7 @@
 import pytorch_lightning as pl
 import torch
 import numpy
-from .model.models import EpiFoldModel
+from .model.models import EpiFoldModel, AkitaModel
 from torch.utils.data import DataLoader
 from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping
 from pytorch_lightning.loggers import CSVLogger
@@ -50,7 +50,8 @@ class EpiFoldLightning(pl.LightningModule):
 
         self.save_hyperparameters()
 
-        self.model = EpiFoldModel(**{k: v for k, v in model_params.items()})
+        # self.model = EpiFoldModel(**{k: v for k, v in model_params.items()})
+        self.model = AkitaModel()
         self.loss = torch.nn.MSELoss()
 
     def forward(self, x):

@@ -380,15 +380,15 @@ def main():
     with open(os.path.join(args.output_dir, "model.txt"), "w") as f:
         f.write(str(lighting_model))
     # print model summary
-    logger.info(
-        f"Encoder receptive field: {lighting_model.model.seq_encoder.receptive_field}"
-    )
-    logger.info(
-        f"Decoder receptive field: {lighting_model.model.decoder.tower.receptive_field}"
-    )
-    logger.info(
-        f"Embedding length for each chunk before projection: {lighting_model.model.encoder_output_seq_len}"
-    )
+    # logger.info(
+    #     f"Encoder receptive field: {lighting_model.model.seq_encoder.receptive_field}"
+    # )
+    # logger.info(
+    #     f"Decoder receptive field: {lighting_model.model.decoder.tower.receptive_field}"
+    # )
+    # logger.info(
+    #     f"Embedding length for each chunk before projection: {lighting_model.model.encoder_output_seq_len}"
+    # )
 
     # train the model
     logger.info("Starting training")
