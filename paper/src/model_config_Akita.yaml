@@ -1,14 +1,16 @@
 embedding_dim: 128
 encoder_params:
-    n_blocks: 9
-    stem_kernel_size: 1
+    n_blocks: 10
+    stem_kernel_size: 11
     stem_channels: 96
     channel_init: 96
     kernel_size: 5
     norm: True
-    pool_func: "attn"
+    pool_func: "max"
     pool_size: 2
     residual: True
+    dropout: 0.1
+    order: ACNDR
 transformer_params:
     n_blocks: 1
     n_heads: 8
@@ -28,6 +30,4 @@ decoder_params:
     norm: True
     residual: True
     dropout: 0.1
-    order: CNDRA
-    
-    
+    order: ACNDR
