@@ -148,7 +148,7 @@ class EpiFoldLightning(pl.LightningModule):
         )
         val_loader = DataLoader(
             val_dataset,
-            batch_size=self.train_params["batch_size"],
+            batch_size=self.train_params["batch_size"] * 2,
             pin_memory=True,
             num_workers=self.train_params["num_workers"],
             prefetch_factor=1,
