@@ -43,9 +43,9 @@ def init_args() -> argparse.Namespace:
         required=True,
     )
     parser.add_argument(
-        "--cool_file",
-        type=str,
-        help="path to mcool file or cool file",
+        "--cool_files",
+        type=list_of_files,
+        help="path to .mcool/.cool files",
         required=True,
     )
     parser.add_argument(
@@ -61,7 +61,7 @@ def init_args() -> argparse.Namespace:
         help="whether to balance the Hi-C data",
     )
     parser.add_argument(
-        "--ignore_n_diags",
+        "--diagonal_offset",
         type=int,
         default=0,
         help="number of first diagonals to ignore in the Hi-C data",
@@ -194,10 +194,10 @@ def init_dataset(args: argparse.Namespace) -> dict:
     print("args.balance:", args.balance)
     train_ds = epifold.data.dataset.ChromatinInteractionDataset(
         intervals=train,
-        cool_file=args.cool_file,
+        cool_files=args.cool_files,
         resolution=args.resolution,
         balance=args.balance,
-        ignore_n_diags=args.ignore_n_diags,
+        diagonal_offset=args.diagonal_offset,
         genome=args.genome,
         bigwig_files=args.bw_files,
         bigwig_transforms=args.bw_transforms,
@@ -210,10 +210,10 @@ def init_dataset(args: argparse.Namespace) -> dict:
 
     test_ds = epifold.data.dataset.ChromatinInteractionDataset(
         intervals=test,
-        cool_file=args.cool_file,
+        cool_files=args.cool_files,
         resolution=args.resolution,
         balance=args.balance,
-        ignore_n_diags=args.ignore_n_diags,
+        diagonal_offset=args.diagonal_offset,
         genome=args.genome,
         bigwig_files=args.bw_files,
         bigwig_transforms=args.bw_transforms,
@@ -224,10 +224,10 @@ def init_dataset(args: argparse.Namespace) -> dict:
 
     val_ds = epifold.data.dataset.ChromatinInteractionDataset(
         intervals=val,
-        cool_file=args.cool_file,
+        cool_files=args.cool_files,
         resolution=args.resolution,
         balance=args.balance,
-        ignore_n_diags=args.ignore_n_diags,
+        diagonal_offset=args.diagonal_offset,
         genome=args.genome,
         bigwig_files=args.bw_files,
         bigwig_transforms=args.bw_transforms,
@@ -287,14 +287,14 @@ def main():
     logger.info("Using devices: %s", devices)
 
     data_params = {
-        "cool_file": args.cool_file,
+        "cool_files": args.cool_files,
         "balance": args.balance,
         "window_size": args.window_size,
         "bw_files": args.bw_files,
         "bw_transforms": args.bw_transforms,
         "genome": args.genome,
         "resolution": train_ds.resolution,
-        "ignore_n_diags": args.ignore_n_diags,
+        "diagonal_offset": args.diagonal_offset,
         "use_fold": args.use_fold,
         "train_size": len(train),
         "val_size": len(val),
@@ -323,6 +323,7 @@ def main():
         "chunk_size": train_ds.resolution,  # resolution of the Hi-C data
         "embedding_dim": 256,
         "target_crop_size": args.target_crop_size,
+        "n_tasks": len(args.cool_files),
         "encoder_params": {
             "n_blocks": 9,
             "stem_kernel_size": 15,
@@ -388,15 +389,15 @@ def main():
     with open(os.path.join(args.output_dir, "model.txt"), "w") as f:
         f.write(str(lighting_model))
     # print model summary
-    # logger.info(
-    #     f"Encoder receptive field: {lighting_model.model.seq_encoder.receptive_field}"
-    # )
-    # logger.info(
-    #     f"Decoder receptive field: {lighting_model.model.decoder.tower.receptive_field}"
-    # )
-    # logger.info(
-    #     f"Embedding length for each chunk before projection: {lighting_model.model.encoder_output_seq_len}"
-    # )
+    logger.info(
+        f"Encoder receptive field: {lighting_model.model.seq_encoder.receptive_field}"
+    )
+    logger.info(
+        f"Decoder receptive field: {lighting_model.model.decoder.tower.receptive_field}"
+    )
+    logger.info(
+        f"Embedding length for each chunk before projection: {lighting_model.model.encoder_output_seq_len}"
+    )
 
     # train the model
     logger.info("Starting training")
