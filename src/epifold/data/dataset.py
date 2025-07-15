@@ -284,6 +284,7 @@ class ChromatinInteractionDataset(Dataset):
         # crop transformer output
         if self.target_crop_size > 0:
             label = label[
+                :,
                 self.target_crop_size : -self.target_crop_size,
                 self.target_crop_size : -self.target_crop_size,
             ]
