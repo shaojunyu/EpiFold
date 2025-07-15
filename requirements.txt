@@ -4,7 +4,7 @@ genomepy
 torch==2.6.0
 enformer-pytorch
 pytorch-lightning
-grelu==1.0.5
+grelu==1.0.9
 cooler
 einops
 opt-einsum
