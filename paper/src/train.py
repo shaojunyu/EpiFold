@@ -161,6 +161,11 @@ def init_args() -> argparse.Namespace:
 
 def init_dataset(args: argparse.Namespace) -> dict:
     intervals = pd.read_csv(args.intervals_file)
+    # use akita interval file
+    intervals = pd.read_table(args.intervals_file, sep="\t", header=None)
+    # set colnames: chrom, start, end, split
+    intervals.columns = ["chrom", "start", "end", "split"]
+
     # check all the intervals are in the same length
     if not all(intervals["end"] - intervals["start"] == args.window_size):
         raise ValueError(
@@ -170,12 +175,15 @@ def init_dataset(args: argparse.Namespace) -> dict:
     val_chroms = five_fold_config(args.use_fold)["val_chroms"]
     test_chroms = five_fold_config(args.use_fold)["test_chroms"]
 
-    # split the regions into train, val, test
-    val = intervals[intervals["chrom"].isin(val_chroms)].reset_index(drop=True)
-    test = intervals[intervals["chrom"].isin(test_chroms)].reset_index(drop=True)
-    train = intervals[~intervals["chrom"].isin(val_chroms + test_chroms)].reset_index(
-        drop=True
-    )
+    # # split the regions into train, val, test
+    # val = intervals[intervals["chrom"].isin(val_chroms)].reset_index(drop=True)
+    # test = intervals[intervals["chrom"].isin(test_chroms)].reset_index(drop=True)
+    # train = intervals[~intervals["chrom"].isin(val_chroms + test_chroms)].reset_index(
+    #     drop=True
+    # )
+    train = intervals[intervals["split"] == "train"].reset_index(drop=True)
+    val = intervals[intervals["split"] == "valid"].reset_index(drop=True)
+    test = intervals[intervals["split"] == "test"].reset_index(drop=True)
 
     # for debugging
     if args.debug:
