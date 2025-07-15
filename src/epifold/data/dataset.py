@@ -12,21 +12,27 @@ from cooltools.lib.numutils import (
     observed_over_expected,
     adaptive_coarsegrain,
     set_diag,
-    interp_nan
+    interp_nan,
 )
 
 
-# TODO: hic data normalization
 class ChromatinInteractionDataset(Dataset):
     """
     A dataset class for multi-omics data.
     Args:
-        cool_file: str
-            The path to the mcool file or cool file.
+        intervals: pd.DataFrame
+            A DataFrame containing the genomic intervals with columns:
+            'chrom', 'start', 'end'.
+        # hic, hichip, micro-C or other types of chromatin interaction data
+        cool_files: Union[str, List[str]],
+            The path to the .mcool/.cool files, multiple files can be specified
+            for multi-task learning.
         resolution: int
             The resolution for the Hi-C data if it is a mcool file,
             otherwise this parameter is ignored and
             the default resolution from cool file is used.
+        diagonal_offset: int
+            The offset for the diagonal, used to ignore the first n diagonals.
         genome: str
             The genome version of the Hi-C data.
         bigwig_files: Union[str, List[str]], optional
@@ -35,18 +41,25 @@ class ChromatinInteractionDataset(Dataset):
             The transform to apply to the bigwig signal.
         bigwig_signal_max_clip: Union[float, List[float]], optional
             The maximum value to clip the bigwig signal.
+        target_crop_size: int
+            The size to crop the chromatin interaction matrix, 0 means no cropping.
+        target_normalization: str
+            The normalization method for the Hi-C data, can be 'log2' or 'ove' (observed over expected).
+        rc: bool
+            Whether to apply reverse complement augmentation to the input DNA sequence.
+        max_seq_shift: int
+            The maximum shift of the input DNA sequence, used for data augmentation.
+        seed: int
+            The random seed for data augmentation.
     """
 
     def __init__(
         self,
         intervals: pd.DataFrame,
-        # hic or hichip data
-        cool_file: str,
-        resolution: int,
+        cool_files: Union[str, List[str]],
+        resolution: Optional[int] = None,
         balance: bool = False,
-        # ignore the first n diagonals
-        ignore_n_diags: int = 0,
-        # genome information
+        diagonal_offset: int = 0,
         genome: str = "hg38",
         # optional epigenomic data
         bigwig_files: Optional[Union[str, List[str]]] = None,
@@ -54,39 +67,48 @@ class ChromatinInteractionDataset(Dataset):
         bigwig_signal_max_clip: Optional[Union[float, List[float]]] = None,
         # crop
         target_crop_size: int = 0,
-        # target data preprocessing
         target_normalization: str = "log2",  # log2 or ove (observed over expected)
-        # data augmentation
+        # data augmentation for input DNA sequence
         rc: bool = False,  # reverse complement
         max_seq_shift: int = 0,  # max shift of input DNA seq
         seed: int = 0,  # random seed for data augmentation
     ):
         super().__init__()
         self.intervals = intervals
-        self.cool_file = cool_file
-        self.ignore_n_diags = ignore_n_diags
+        self.cool_files = cool_files
         self.resolution = resolution
         self.balance = balance
+        self.diagonal_offset = diagonal_offset
         self.genome = genome
         self.bigwig_files = bigwig_files
         self.bigwig_signal_max_clip = bigwig_signal_max_clip
         self.target_crop_size = target_crop_size
-        self.ignore_n_diags = ignore_n_diags
         self.target_normalization = target_normalization
+        self.rc = rc
+        self.max_seq_shift = max_seq_shift
+        self.seed = seed
 
         # whether in prediction mode
+        # if True, the dataset will return only the input sequence
+        # without the label (chromatin interaction matrix)
         self.prediction_mode = False
 
         # determine cool file type
-        if cool_file.endswith(".mcool"):
-            # mcool file, use resolution
-            if resolution is None:
-                raise ValueError("Resolution must be specified for mcool files.")
-            self.cool = cooler.Cooler(f"{cool_file}::resolutions/{resolution}")
-        else:
-            # cool file, use default resolution
-            self.cool = cooler.Cooler(cool_file)
-            self.resolution = int(self.cool.info["bin-size"])
+        self.cool = []
+        if isinstance(cool_files, str):
+            cool_files = [cool_files]
+        for cool_file in cool_files:
+            if cool_file.endswith(".mcool"):
+                # mcool file, use resolution
+                if resolution is None:
+                    raise ValueError("Resolution must be specified for mcool files.")
+                self.cool.append(
+                    cooler.Cooler(f"{cool_file}::resolutions/{resolution}")
+                )
+            else:
+                # cool file, use default resolution
+                self.cool.append(cooler.Cooler(cool_file))
+                self.resolution = int(self.cool[-1].info["bin-size"])
 
         # transform functions, from str to numpy function
         # Convert bigwig transform strings to functions
@@ -112,53 +134,65 @@ class ChromatinInteractionDataset(Dataset):
     def fetch_region(self, region: str) -> np.ndarray:
         """Fetch chromatin contact data at a region"""
         if self.target_normalization == "log2":
-            mat = self.cool.matrix(balance=self.balance).fetch(region)
-            mat = np.log2(mat + 1)
+            dat = [
+                np.log2(clr.matrix(balance=self.balance).fetch(region) + 1)
+                for clr in self.cool
+            ]
+            dat = np.stack(dat)
 
         elif self.target_normalization == "ove":
-            mat = self.cool.matrix(balance=True).fetch(region)
+            dat = []
+            for clr in self.cool:
+                mat = clr.matrix(balance=True).fetch(region)
+                # clip the diagonal values to the median of the diagonal
+                clipval = np.nanmedian(np.diag(mat, self.diagonal_offset))
+                for i in range(-self.diagonal_offset + 1, self.diagonal_offset):
+                    set_diag(mat, clipval, i)
+                mat = np.clip(mat, 0, clipval)
+                smoothed = adaptive_coarsegrain(
+                    mat,
+                    clr.matrix(balance=False).fetch(region),
+                    cutoff=2,
+                    max_levels=8,
+                )
+                ove = observed_over_expected(smoothed, ~np.isnan(smoothed))[0]
+                ove = np.log(ove)
+                clip = 2
+                ove = np.clip(ove, -clip, clip)
+                ove = interp_nan(ove)
+                for i in range(-self.diagonal_offset + 1, self.diagonal_offset):
+                    set_diag(ove, 0, i)
 
-            # clip the diagonal values to the median of the diagonal
-            clipval = np.nanmedian(np.diag(mat, self.ignore_n_diags))
-            for i in range(-self.ignore_n_diags + 1, self.ignore_n_diags):
-                set_diag(mat, clipval, i)
-            mat = np.clip(mat, 0, clipval)
+                dat.append(ove)
+            dat = np.stack(dat)
+            # mat = self.cool.matrix(balance=True).fetch(region)
 
-            smoothed = adaptive_coarsegrain(
-                mat,
-                self.cool.matrix(balance=False).fetch(region),
-                cutoff=2,
-                max_levels=8,
-            )
-            ove = observed_over_expected(smoothed, ~np.isnan(smoothed))[0]
-            ove = np.log(ove)
-            clip = 2
-            ove = np.clip(ove, -clip, clip)
-            ove = interp_nan(ove)
-            for i in range(-self.ignore_n_diags + 1, self.ignore_n_diags):
-                set_diag(ove, 0, i)
-            return ove
+            # # clip the diagonal values to the median of the diagonal
+            # clipval = np.nanmedian(np.diag(mat, self.ignore_n_diags))
+            # for i in range(-self.ignore_n_diags + 1, self.ignore_n_diags):
+            #     set_diag(mat, clipval, i)
+            # mat = np.clip(mat, 0, clipval)
+
+            # smoothed = adaptive_coarsegrain(
+            #     mat,
+            #     self.cool.matrix(balance=False).fetch(region),
+            #     cutoff=2,
+            #     max_levels=8,
+            # )
+            # ove = observed_over_expected(smoothed, ~np.isnan(smoothed))[0]
+            # ove = np.log(ove)
+            # clip = 2
+            # ove = np.clip(ove, -clip, clip)
+            # ove = interp_nan(ove)
+            # for i in range(-self.ignore_n_diags + 1, self.ignore_n_diags):
+            #     set_diag(ove, 0, i)
+            # return ove
         else:
             raise ValueError(
                 f"Unknown target normalization: {self.target_normalization}"
             )
 
-        # Replace NaN values with zero, previous step may introduce NaNs when using balance
-        # or when the region is not present in the cooler file.
-        # mat = np.nan_to_num(mat, copy=False, nan=0)
-
-        # if self.ignore_n_diags > 0:
-        #     # ignore the first n diagonals
-        #     mat = np.triu(mat, k=self.ignore_n_diags)
-        #     mat = mat + mat.T
-
-        # maximum clip at a certain quantile
-        # mat = np.clip(mat, a_min=0, a_max=self.max_hic_clip)
-        # quantile = np.quantile(mat, self.max_hic_clip_quantile)
-        # if quantile > 0:
-        #     mat = np.clip(mat, a_min=0, a_max=quantile)
-
-        return mat
+        return dat
 
     def __len__(self):
         return len(self.intervals)
@@ -198,10 +232,10 @@ class ChromatinInteractionDataset(Dataset):
     def __getitem__(self, idx):
         # seq is a pandas DataFrame with columns: chrom, start, end
         # only one row
-        df = self.intervals.iloc[[idx]]
-        chrom = df.chrom.values[0]
-        start = df.start.values[0]
-        end = df.end.values[0]
+        interval = self.intervals.iloc[[idx]]
+        chrom = interval.chrom.values[0]
+        start = interval.start.values[0]
+        end = interval.end.values[0]
         region = "{}:{}-{}".format(chrom, start, end)
 
         # augmentation config
@@ -224,11 +258,12 @@ class ChromatinInteractionDataset(Dataset):
         seq = grelu.sequence.format.indices_to_one_hot(seq)[0]
 
         # label uses old regions
+
         label = torch.tensor(self.fetch_region(region), dtype=torch.float32)
 
         if self.bigwig_files is not None:
             bw_signal = grelu.io.bigwig.read_bigwig(
-                df, self.bigwig_files, aggfunc=None
+                interval, self.bigwig_files, aggfunc=None
             )[0]
             # apply transform
             if self.bigwig_transforms is not None:

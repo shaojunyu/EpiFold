@@ -131,6 +131,7 @@ class EpiFoldModel(nn.Module):
         chunk_size: int = 5_000,  # size of the chunk
         embedding_dim: int = 256,  # size of the embedding for each chunk
         target_crop_size: int = 0,
+        n_tasks: int = 1,  # number of tasks, default is 1
         encoder_params: dict = {
             "n_blocks": 9,
             "stem_kernel_size": 15,
@@ -156,7 +157,7 @@ class EpiFoldModel(nn.Module):
             "n_blocks": 6,
             "stem_channels": 128,
             "channel_init": 128,
-            "dilation_mult": 2,
+            "dilation_mult": 1,
             "norm": True,
             "residual": True,
             "dropout": 0.05,
@@ -205,7 +206,7 @@ class EpiFoldModel(nn.Module):
         # decoder
         decoder_params["in_channels"] = embedding_dim * 2
         decoder_tower = Conv2dTower(**decoder_params)
-        decoder_head = nn.Conv2d(decoder_tower.out_channels, 1, kernel_size=1)
+        decoder_head = nn.Conv2d(decoder_tower.out_channels, n_tasks, kernel_size=1)
         self.decoder = nn.Sequential(
             OrderedDict([("tower", decoder_tower), ("head", decoder_head)])
         )
@@ -252,13 +253,12 @@ class EpiFoldModel(nn.Module):
         x = torch.cat([x_i, x_j], dim=1)
 
         # 6. decode
-        x = self.decoder(x).squeeze(1)  # (batch, length, length)
-        # force x to be symmetric
-        x = (x + x.transpose(-1, -2)) / 2
+        x = self.decoder(x)  # (batch, n_tasks, length, length)
 
         # crop output
         if self.target_crop_size > 0:
             x = x[
+                :,
                 :,
                 self.target_crop_size : -self.target_crop_size,
                 self.target_crop_size : -self.target_crop_size,
