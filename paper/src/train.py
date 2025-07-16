@@ -368,7 +368,7 @@ def main():
         "output_dir": args.output_dir,
         "checkpoint": True,
         "early_stopping": True,
-        "patience": 10,
+        "patience": 15,
     }
 
     scheduler_params = {
