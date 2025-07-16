@@ -19,6 +19,8 @@ from epifold.utils import five_fold_config
 import epifold.model.models
 import epifold.lighting
 
+output_shape = "square"
+
 
 def init_args() -> argparse.Namespace:
     def list_of_files(value: str) -> list:
@@ -206,6 +208,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
         rc=args.rc,
         max_seq_shift=args.max_seq_shift,
         target_normalization=args.target_normalization,
+        target_shape=output_shape,
     )
 
     test_ds = epifold.data.dataset.ChromatinInteractionDataset(
@@ -220,6 +223,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
         bigwig_signal_max_clip=None,
         target_crop_size=args.target_crop_size,
         target_normalization=args.target_normalization,
+        target_shape=output_shape,
     )
 
     val_ds = epifold.data.dataset.ChromatinInteractionDataset(
@@ -234,6 +238,7 @@ def init_dataset(args: argparse.Namespace) -> dict:
         bigwig_signal_max_clip=None,
         target_crop_size=args.target_crop_size,
         target_normalization=args.target_normalization,
+        target_shape=output_shape,
     )
     return (train, val, test, train_ds, val_ds, test_ds, val_chroms, test_chroms)
 
@@ -324,6 +329,8 @@ def main():
         "embedding_dim": 256,
         "target_crop_size": args.target_crop_size,
         "n_tasks": len(args.cool_files),
+        "diagonal_offset": args.diagonal_offset,
+        "output_shape": output_shape,
         "encoder_params": {
             "n_blocks": 9,
             "stem_kernel_size": 15,
