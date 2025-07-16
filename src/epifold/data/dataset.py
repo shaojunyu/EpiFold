@@ -146,20 +146,25 @@ class ChromatinInteractionDataset(Dataset):
             dat = []
             for clr in self.cool:
                 mat = clr.matrix(balance=True).fetch(region)
+
+                mat_nan = np.isnan(mat)
                 # clip the diagonal values to the median of the diagonal
                 clipval = np.nanmedian(np.diag(mat, self.diagonal_offset))
                 for i in range(-self.diagonal_offset + 1, self.diagonal_offset):
                     set_diag(mat, clipval, i)
-                mat = np.clip(mat, 0, clipval)
+                mat[mat_nan] = np.nan
+
                 smoothed = adaptive_coarsegrain(
                     mat,
                     clr.matrix(balance=False).fetch(region),
                     cutoff=2,
                     max_levels=8,
                 )
+
                 ove = observed_over_expected(smoothed, ~np.isnan(smoothed))[0]
-                ove = np.log(ove)
+
                 clip = 2
+                ove = np.log(ove)
                 ove = np.clip(ove, -clip, clip)
                 ove = interp_nan(ove)
                 for i in range(-self.diagonal_offset + 1, self.diagonal_offset):
