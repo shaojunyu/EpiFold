@@ -132,6 +132,8 @@ class EpiFoldModel(nn.Module):
         embedding_dim: int = 256,  # size of the embedding for each chunk
         target_crop_size: int = 0,
         n_tasks: int = 1,  # number of tasks, default is 1
+        diagonal_offset: int = 0,  # offset for the diagonal, used to ignore the first n diagonals.
+        output_shape: str = "square",  # output shape, square or upper_tri 1D vector
         encoder_params: dict = {
             "n_blocks": 9,
             "stem_kernel_size": 15,
@@ -170,6 +172,9 @@ class EpiFoldModel(nn.Module):
         self.chunk_size = chunk_size
         self.embedding_dim = embedding_dim
         self.target_crop_size = target_crop_size
+        self.n_tasks = n_tasks
+        self.output_shape = output_shape
+        self.diagonal_offset = diagonal_offset
 
         encoder_params["in_channels"] = input_channels
         encoder_params["input_seq_len"] = chunk_size
@@ -263,4 +268,12 @@ class EpiFoldModel(nn.Module):
                 self.target_crop_size : -self.target_crop_size,
                 self.target_crop_size : -self.target_crop_size,
             ]
+
+        # reshape output based on target_shape
+        if self.output_shape == "upper_tri":
+            idx = torch.triu_indices(
+                x.shape[2], x.shape[3], offset=self.diagonal_offset
+            )
+            x = x[:, :, idx[0], idx[1]]
+
         return x
