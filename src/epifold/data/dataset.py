@@ -68,6 +68,7 @@ class ChromatinInteractionDataset(Dataset):
         # crop
         target_crop_size: int = 0,
         target_normalization: str = "log2",  # log2 or ove (observed over expected)
+        target_shape: str = "upper_tri",  # full or upper_tri, return the full matrix or the upper triangle of the matrix
         # data augmentation for input DNA sequence
         rc: bool = False,  # reverse complement
         max_seq_shift: int = 0,  # max shift of input DNA seq
@@ -83,6 +84,7 @@ class ChromatinInteractionDataset(Dataset):
         self.bigwig_files = bigwig_files
         self.bigwig_signal_max_clip = bigwig_signal_max_clip
         self.target_crop_size = target_crop_size
+        self.target_shape = target_shape
         self.target_normalization = target_normalization
         self.rc = rc
         self.max_seq_shift = max_seq_shift
@@ -162,6 +164,16 @@ class ChromatinInteractionDataset(Dataset):
                 ove = interp_nan(ove)
                 for i in range(-self.diagonal_offset + 1, self.diagonal_offset):
                     set_diag(ove, 0, i)
+
+                # crop transformer output
+                if self.target_crop_size > 0:
+                    ove = ove[
+                        self.target_crop_size : -self.target_crop_size,
+                        self.target_crop_size : -self.target_crop_size,
+                    ]
+                if self.target_shape == "upper_tri":
+                    # return only the upper triangle of the matrix to a 1D vector
+                    ove = ove[np.triu_indices(ove.shape[0], k=self.diagonal_offset)]
 
                 dat.append(ove)
             dat = np.stack(dat)
@@ -258,8 +270,7 @@ class ChromatinInteractionDataset(Dataset):
         seq = grelu.sequence.format.indices_to_one_hot(seq)[0]
 
         # label uses old regions
-
-        label = torch.tensor(self.fetch_region(region), dtype=torch.float32)
+        label = self.fetch_region(region)
 
         if self.bigwig_files is not None:
             bw_signal = grelu.io.bigwig.read_bigwig(
@@ -281,12 +292,4 @@ class ChromatinInteractionDataset(Dataset):
         if self.prediction_mode:
             return seq
 
-        # crop transformer output
-        if self.target_crop_size > 0:
-            label = label[
-                :,
-                self.target_crop_size : -self.target_crop_size,
-                self.target_crop_size : -self.target_crop_size,
-            ]
-
-        return seq, label
+        return seq, torch.tensor(label, dtype=torch.float32)
