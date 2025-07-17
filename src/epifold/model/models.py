@@ -249,11 +249,11 @@ class EpiFoldModel(nn.Module):
 
         # 5. generate feature pair embeddings, Optimized for GPU
         # Input: (batch, channels, length)
-        b, c, l = x.shape
+        B, C, L = x.shape
         # Create x_i (broadcast along rows): (batch, channels, length, 1) -> (batch, channels, length, length)
-        x_i = x.reshape(b, c, l, 1).expand(b, c, l, l)
+        x_i = x.reshape(B, C, L, 1).expand(B, C, L, L)
         # Create x_j (broadcast along columns): (batch, channels, 1, length) -> (batch, channels, length, length)
-        x_j = x.reshape(b, c, 1, l).expand(b, c, l, l)
+        x_j = x.reshape(B, C, 1, L).expand(B, C, L, L)
         # Concatenate x_i and x_j: (batch, channels, length, length) -> (batch, channels*2, length, length)
         x = torch.cat([x_i, x_j], dim=1)
 
