@@ -19,7 +19,7 @@ from epifold.utils import five_fold_config
 import epifold.model.models
 import epifold.lighting
 
-output_shape = "square"
+output_shape = "upper_tri"
 
 
 def init_args() -> argparse.Namespace:
