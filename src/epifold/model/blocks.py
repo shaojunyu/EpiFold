@@ -5,8 +5,10 @@ from torch import nn, Tensor
 from typing import Union
 import grelu
 from grelu.model.layers import Activation, Dropout
-
+from .layers import Symmetric2d
 # TODO: Add docstrings
+
+Conv1DBlock = grelu.model.blocks.ConvBlock
 
 
 class Conv1dTower(grelu.model.blocks.ConvTower):
@@ -157,7 +159,7 @@ class Conv2dBlock(nn.Module):
         )
         self.order = order
         self.residual = residual
-        self.symmetric = symmetric
+        self.symmetric = Symmetric2d() if symmetric else None
 
         # normalization layer
         if norm:
@@ -221,7 +223,7 @@ class Conv2dBlock(nn.Module):
                 if self.residual:
                     x = torch.add(x, x_input)
         if self.symmetric:
-            x = ((x + x.transpose(-1, -2)) / 2).contiguous()
+            x = self.symmetric(x)
         return x
 
 

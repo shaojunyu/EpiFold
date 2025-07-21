@@ -50,8 +50,8 @@ class EpiFoldLightning(pl.LightningModule):
 
         self.save_hyperparameters()
 
-        self.model = EpiFoldModel(**{k: v for k, v in model_params.items()})
-        # self.model = AkitaModel()
+        # self.model = EpiFoldModel(**{k: v for k, v in model_params.items()})
+        self.model = AkitaModel(n_tasks=2)
         self.loss = torch.nn.MSELoss()
 
     def forward(self, x):

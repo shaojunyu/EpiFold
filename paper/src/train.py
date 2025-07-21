@@ -19,7 +19,7 @@ from epifold.utils import five_fold_config
 import epifold.model.models
 import epifold.lighting
 
-output_shape = "upper_tri"
+output_shape = "upper_tri"  # "upper_tri" or "matrix"
 
 
 def init_args() -> argparse.Namespace:
@@ -395,16 +395,18 @@ def main():
     # write model to a text file
     with open(os.path.join(args.output_dir, "model.txt"), "w") as f:
         f.write(str(lighting_model))
+
+    # plot model
     # print model summary
-    logger.info(
-        f"Encoder receptive field: {lighting_model.model.seq_encoder.receptive_field}"
-    )
-    logger.info(
-        f"Decoder receptive field: {lighting_model.model.decoder.tower.receptive_field}"
-    )
-    logger.info(
-        f"Embedding length for each chunk before projection: {lighting_model.model.encoder_output_seq_len}"
-    )
+    # logger.info(
+    #     f"Encoder receptive field: {lighting_model.model.seq_encoder.receptive_field}"
+    # )
+    # logger.info(
+    #     f"Decoder receptive field: {lighting_model.model.decoder.tower.receptive_field}"
+    # )
+    # logger.info(
+    #     f"Embedding length for each chunk before projection: {lighting_model.model.encoder_output_seq_len}"
+    # )
 
     # train the model
     logger.info("Starting training")
@@ -414,24 +416,24 @@ def main():
     # predict only on the main process
     if local_rank == 0:
         # best model
-        best_checkpoint = trainer.checkpoint_callback.best_model_path
-        logger.info("Best model: %s", best_checkpoint)
-        model = epifold.lighting.EpiFoldLightning.load_from_checkpoint(best_checkpoint)
-        model.eval()
+        # best_checkpoint = trainer.checkpoint_callback.best_model_path
+        # logger.info("Best model: %s", best_checkpoint)
+        # model = epifold.lighting.EpiFoldLightning.load_from_checkpoint(best_checkpoint)
+        # model.eval()
 
         # predict on the test set
-        preds = lighting_model.predict_on_dataset(
-            test_ds, devices=[devices[0]] if len(devices) > 0 else "cpu"
-        )
+        # preds = lighting_model.predict_on_dataset(
+        #     test_ds, devices=[devices[0]] if len(devices) > 0 else "cpu"
+        # )
 
         # save the predictions
-        np.save(os.path.join(args.output_dir, "preds.npy"), preds)
+        # np.save(os.path.join(args.output_dir, "preds.npy"), preds)
 
         # get the test output
-        y = torch.stack([x[1] for x in test_ds]).detach().cpu().numpy()
+        # y = torch.stack([x[1] for x in test_ds]).detach().cpu().numpy()
         # MSE Loss
-        test_loss = np.mean((preds - y) ** 2)
-        logger.info("Test loss: %s", test_loss)
+        # test_loss = np.mean((preds - y) ** 2)
+        # logger.info("Test loss: %s", test_loss)
 
         # save dataset for future use
         train.to_csv(
@@ -453,6 +455,19 @@ def main():
         logger.info("Model summary:")
         logger.info(pl.utilities.model_summary.ModelSummary(lighting_model))
         logger.info(lighting_model)
+
+        # from torchview import draw_graph
+        # g = draw_graph(
+        #     lighting_model.model,
+        #     input_size=(1, 4, 1048576),
+        #     depth=5,
+        #     device="meta",
+        # ).visual_graph
+        # g.render(
+        #     os.path.join(args.output_dir, "model"),
+        #     format="svg",
+        #     cleanup=True,
+        # )
 
 
 if __name__ == "__main__":
