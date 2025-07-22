@@ -1,3 +1,6 @@
+import grelu
+import grelu.lightning
+import grelu.lightning.metrics
 import pytorch_lightning as pl
 import torch
 import numpy
@@ -53,6 +56,8 @@ class EpiFoldLightning(pl.LightningModule):
         # self.model = EpiFoldModel(**{k: v for k, v in model_params.items()})
         self.model = AkitaModel(n_tasks=2)
         self.loss = torch.nn.MSELoss()
+        self.train_pearson = grelu.lightning.metrics.PearsonCorrCoef(num_outputs=2)
+        self.val_pearson = grelu.lightning.metrics.PearsonCorrCoef(num_outputs=2)
 
     def forward(self, x):
         return self.model(x)
@@ -70,6 +75,16 @@ class EpiFoldLightning(pl.LightningModule):
             logger=True,
             sync_dist=True,
         )
+        self.train_pearson.update(y, y_hat)
+        self.log(
+            "train_pearson",
+            self.train_pearson,
+            on_epoch=True,
+            on_step=True,
+            logger=True,
+            prog_bar=True,
+            sync_dist=True,
+        )
         return loss
 
     def validation_step(self, batch, batch_idx):
@@ -83,6 +98,15 @@ class EpiFoldLightning(pl.LightningModule):
             on_epoch=True,
             prog_bar=True,
             logger=True,
+            sync_dist=True,
+        )
+        # calculate metrics
+        self.val_pearson.update(y, y_hat)
+        self.log(
+            "val_pearson",
+            self.val_pearson,
+            on_epoch=True,
+            on_step=False,
             sync_dist=True,
         )
         return loss
@@ -115,12 +139,10 @@ class EpiFoldLightning(pl.LightningModule):
                 callbacks.append(early_stopping)
 
         # logger
-        # if self.train_params["logger"] is True:
         logger = CSVLogger(
             save_dir=self.train_params["output_dir"],
             # name="",
             version="",
-            # name=datetime.now().strftime("%Y_%m_%d_%H_%M"),
         )
 
         # Trainer
@@ -128,7 +150,6 @@ class EpiFoldLightning(pl.LightningModule):
             devices=self.train_params["devices"],
             # precision="bf16",
             max_epochs=self.train_params["max_epochs"],
-            # logger=self.train_params["logger"],
             gradient_clip_val=10,
             logger=logger,
             callbacks=callbacks,
