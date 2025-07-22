@@ -53,11 +53,15 @@ class EpiFoldLightning(pl.LightningModule):
 
         self.save_hyperparameters()
 
-        # self.model = EpiFoldModel(**{k: v for k, v in model_params.items()})
-        self.model = AkitaModel(n_tasks=2)
+        self.model = EpiFoldModel(**{k: v for k, v in model_params.items()})
+        # self.model = AkitaModel(n_tasks=model_params["n_tasks"])
         self.loss = torch.nn.MSELoss()
-        self.train_pearson = grelu.lightning.metrics.PearsonCorrCoef(num_outputs=2)
-        self.val_pearson = grelu.lightning.metrics.PearsonCorrCoef(num_outputs=2)
+        self.train_pearson = grelu.lightning.metrics.PearsonCorrCoef(
+            num_outputs=model_params["n_tasks"]
+        )
+        self.val_pearson = grelu.lightning.metrics.PearsonCorrCoef(
+            num_outputs=model_params["n_tasks"]
+        )
 
     def forward(self, x):
         return self.model(x)
