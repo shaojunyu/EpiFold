@@ -128,7 +128,7 @@ class AkitaModel(nn.Module):
                     kernel_size=3,
                     dilation=int(np.round(dilation)),
                     order="ACNDR",
-                    dropout=0.4,
+                    dropout=0.5,
                 )
             )
             dilation *= dilation_factor
@@ -175,7 +175,7 @@ class AkitaModel(nn.Module):
                     kernel_size=3,
                     dilation=int(np.round(dilation)),
                     order="ACNDR",
-                    dropout=0.1,
+                    dropout=0.5,
                 )
             )
             dilation *= dilation_factor
