@@ -4,7 +4,10 @@ import grelu.lightning.metrics
 import pytorch_lightning as pl
 import torch
 import numpy
-from .model.models import EpiFoldModel, AkitaModel
+from .model.models import (
+    EpiFoldModel,
+    AkitaModel,
+)  # Assuming EpiFoldModel is defined in models.py
 from torch.utils.data import DataLoader
 from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping
 from pytorch_lightning.loggers import CSVLogger
@@ -53,8 +56,8 @@ class EpiFoldLightning(pl.LightningModule):
 
         self.save_hyperparameters()
 
-        self.model = EpiFoldModel(**{k: v for k, v in model_params.items()})
-        # self.model = AkitaModel(n_tasks=model_params["n_tasks"])
+        # self.model = EpiFoldModel(**{k: v for k, v in model_params.items()})
+        self.model = AkitaModel(n_tasks=model_params["n_tasks"])
         self.loss = torch.nn.MSELoss()
         self.train_pearson = grelu.lightning.metrics.PearsonCorrCoef(
             num_outputs=model_params["n_tasks"]
@@ -168,16 +171,16 @@ class EpiFoldLightning(pl.LightningModule):
             shuffle=True,
             pin_memory=True,
             num_workers=self.train_params["num_workers"],
-            prefetch_factor=1,
-            persistent_workers=True,
+            # prefetch_factor=1,
+            # persistent_workers=True,
         )
         val_loader = DataLoader(
             val_dataset,
-            batch_size=self.train_params["batch_size"] * 2,
+            batch_size=self.train_params["batch_size"],
             pin_memory=True,
             num_workers=self.train_params["num_workers"],
-            prefetch_factor=1,
-            persistent_workers=True,
+            # prefetch_factor=1,
+            # persistent_workers=True,
         )
         trainer.fit(
             model=self, train_dataloaders=train_loader, val_dataloaders=val_loader

@@ -1,12 +1,12 @@
-embedding_dim: 128
+embedding_dim: 64
 encoder_params:
-    n_blocks: 9
+    n_blocks: 12
     stem_kernel_size: 11
-    stem_channels: 64
+    stem_channels: 96
     channel_init: 64
-    kernel_size: 5
+    kernel_size: 3
     norm: True
-    pool_func: "attn"
+    pool_func: "max"
     pool_size: 2
     residual: True
     dropout: 0.4
