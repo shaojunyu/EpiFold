@@ -115,6 +115,7 @@ class EpiFoldLightning(pl.LightningModule):
             on_epoch=True,
             on_step=False,
             sync_dist=True,
+            prog_bar=True,
         )
         return loss
 
