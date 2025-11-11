@@ -158,6 +158,12 @@ def init_args() -> argparse.Namespace:
         help="if set, will use a small subset of the data for debugging",
         default=False,
     )
+    parser.add_argument(
+        "--use_symmetric2d",
+        action="store_true",
+        help="whether to use symmetric2d layer in the model",
+        default=True,
+    )
     return parser.parse_args()
 
 
@@ -331,6 +337,7 @@ def main():
         "n_tasks": len(args.cool_files),
         "diagonal_offset": args.diagonal_offset,
         "output_shape": output_shape,
+        "use_symmetric2d": args.use_symmetric2d,
         "encoder_params": {
             "n_blocks": 9,
             "stem_kernel_size": 15,

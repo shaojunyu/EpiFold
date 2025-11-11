@@ -56,8 +56,8 @@ class EpiFoldLightning(pl.LightningModule):
 
         self.save_hyperparameters()
 
-        # self.model = EpiFoldModel(**{k: v for k, v in model_params.items()})
-        self.model = AkitaModel(n_tasks=model_params["n_tasks"])
+        self.model = EpiFoldModel(**{k: v for k, v in model_params.items()})
+        # self.model = AkitaModel(n_tasks=model_params["n_tasks"])
         self.loss = torch.nn.MSELoss()
         self.train_pearson = grelu.lightning.metrics.PearsonCorrCoef(
             num_outputs=model_params["n_tasks"]

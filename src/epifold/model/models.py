@@ -272,6 +272,7 @@ class EpiFoldModel(nn.Module):
         n_tasks: int = 1,  # number of tasks, default is 1
         diagonal_offset: int = 0,  # offset for the diagonal, used to ignore the first n diagonals.
         output_shape: str = "square",  # output shape, square or upper_tri 1D vector
+        use_symmetric2d: bool = True,  # whether to use symmetric2d layer
         encoder_params: dict = {
             "n_blocks": 9,
             "stem_kernel_size": 15,
@@ -313,6 +314,7 @@ class EpiFoldModel(nn.Module):
         self.n_tasks = n_tasks
         self.output_shape = output_shape
         self.diagonal_offset = diagonal_offset
+        self.use_symmetric2d = use_symmetric2d
 
         encoder_params["in_channels"] = input_channels
         encoder_params["input_seq_len"] = chunk_size
@@ -345,6 +347,12 @@ class EpiFoldModel(nn.Module):
         self.transformer_tower = grelu.model.blocks.TransformerTower(
             **transformer_params
         )
+
+        # symmetric 2d layer is applied in forward before and after
+        if use_symmetric2d:
+            self.symmetric2d = Symmetric2d()
+        else:
+            self.symmetric2d = nn.Identity()
 
         # decoder
         decoder_params["in_channels"] = embedding_dim * 2
@@ -395,8 +403,10 @@ class EpiFoldModel(nn.Module):
         # Concatenate x_i and x_j: (batch, channels, length, length) -> (batch, channels*2, length, length)
         x = torch.cat([x_i, x_j], dim=1)
 
-        # 6. decode
+        # 6. Symmetric2d -> decoder -> Symmetric2d
+        x = self.symmetric2d(x)
         x = self.decoder(x)  # (batch, n_tasks, length, length)
+        x = self.symmetric2d(x)
 
         # crop output
         if self.target_crop_size > 0:
