@@ -162,7 +162,7 @@ def init_args() -> argparse.Namespace:
         "--use_symmetric2d",
         action="store_true",
         help="whether to use symmetric2d layer in the model",
-        default=True,
+        default=False,
     )
     return parser.parse_args()
 
