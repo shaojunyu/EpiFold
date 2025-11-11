@@ -161,7 +161,7 @@ def init_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def init_dataset(args: argparse.Namespace) -> dict:
+def init_dataset(args: argparse.Namespace) -> tuple:
     intervals = pd.read_csv(args.intervals_file)
     # use akita interval file
     intervals = pd.read_table(args.intervals_file, sep="\t", header=None)
