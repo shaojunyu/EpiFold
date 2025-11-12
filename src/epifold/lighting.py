@@ -82,7 +82,7 @@ class EpiFoldLightning(pl.LightningModule):
             logger=True,
             sync_dist=True,
         )
-        self.train_pearson.update(y, y_hat)
+        self.train_pearson.update(y.flatten(start_dim=2), y_hat.flatten(start_dim=2))
         self.log(
             "train_pearson",
             self.train_pearson,
@@ -108,7 +108,7 @@ class EpiFoldLightning(pl.LightningModule):
             sync_dist=True,
         )
         # calculate metrics
-        self.val_pearson.update(y, y_hat)
+        self.val_pearson.update(y.flatten(start_dim=2), y_hat.flatten(start_dim=2))
         self.log(
             "val_pearson",
             self.val_pearson,
