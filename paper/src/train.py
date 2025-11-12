@@ -19,7 +19,7 @@ from epifold.utils import five_fold_config
 import epifold.model.models
 import epifold.lighting
 
-output_shape = "upper_tri"  # "upper_tri" or "matrix"
+# output_shape = "upper_tri"  # "upper_tri" or "matrix"
 
 
 def init_args() -> argparse.Namespace:
@@ -164,6 +164,13 @@ def init_args() -> argparse.Namespace:
         help="whether to use symmetric2d layer in the model",
         default=False,
     )
+    parser.add_argument(
+        "--target_shape",
+        type=str,
+        default="upper_tri",
+        help="shape of the target output, either upper_tri 1D vector or square matrix",
+        choices=["upper_tri", "matrix"],
+    )
     return parser.parse_args()
 
 
@@ -214,7 +221,7 @@ def init_dataset(args: argparse.Namespace) -> tuple:
         rc=args.rc,
         max_seq_shift=args.max_seq_shift,
         target_normalization=args.target_normalization,
-        target_shape=output_shape,
+        target_shape=args.target_shape,
     )
 
     test_ds = epifold.data.dataset.ChromatinInteractionDataset(
@@ -229,7 +236,7 @@ def init_dataset(args: argparse.Namespace) -> tuple:
         bigwig_signal_max_clip=None,
         target_crop_size=args.target_crop_size,
         target_normalization=args.target_normalization,
-        target_shape=output_shape,
+        target_shape=args.target_shape,
     )
 
     val_ds = epifold.data.dataset.ChromatinInteractionDataset(
@@ -244,7 +251,7 @@ def init_dataset(args: argparse.Namespace) -> tuple:
         bigwig_signal_max_clip=None,
         target_crop_size=args.target_crop_size,
         target_normalization=args.target_normalization,
-        target_shape=output_shape,
+        target_shape=args.target_shape,
     )
     return (train, val, test, train_ds, val_ds, test_ds, val_chroms, test_chroms)
 
@@ -336,7 +343,7 @@ def main():
         "target_crop_size": args.target_crop_size,
         "n_tasks": len(args.cool_files),
         "diagonal_offset": args.diagonal_offset,
-        "output_shape": output_shape,
+        "target_shape": args.target_shape,
         "use_symmetric2d": args.use_symmetric2d,
         "encoder_params": {
             "n_blocks": 9,

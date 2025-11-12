@@ -271,7 +271,7 @@ class EpiFoldModel(nn.Module):
         target_crop_size: int = 0,
         n_tasks: int = 1,  # number of tasks, default is 1
         diagonal_offset: int = 0,  # offset for the diagonal, used to ignore the first n diagonals.
-        output_shape: str = "square",  # output shape, square or upper_tri 1D vector
+        target_shape: str = "upper_tri",  # output shape, square or upper_tri 1D vector
         use_symmetric2d: bool = True,  # whether to use symmetric2d layer
         encoder_params: dict = {
             "n_blocks": 9,
@@ -312,7 +312,7 @@ class EpiFoldModel(nn.Module):
         self.embedding_dim = embedding_dim
         self.target_crop_size = target_crop_size
         self.n_tasks = n_tasks
-        self.output_shape = output_shape
+        self.target_shape = target_shape
         self.diagonal_offset = diagonal_offset
         self.use_symmetric2d = use_symmetric2d
 
@@ -418,7 +418,7 @@ class EpiFoldModel(nn.Module):
             ]
 
         # reshape output based on target_shape
-        if self.output_shape == "upper_tri":
+        if self.target_shape == "upper_tri":
             idx = torch.triu_indices(
                 x.shape[2], x.shape[3], offset=self.diagonal_offset
             )
