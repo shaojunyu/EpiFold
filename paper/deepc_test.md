@@ -13,11 +13,11 @@ To perform the comparison, we will use the a subset of the data used in the Deep
 
 - 3 human HiC datasets will be used here:
 
-| cell line | HiC file from GEO (GSE63525) | DeepC model (5Kb) |
-|-----------|----------|-------------|
-| GM12878  | GSE63525_GM12878_insitu_primary+replicate_combined.hic | GM12878_combined |
-| K562     | GSE63525_K562_combined.hic | K562 |
-| IMR90    | GSE63525_IMR90_combined.hic | IMR90 |
+| Genome   | cell line | HiC file from GEO (GSE63525) | DeepC model (5Kb) |
+|----------|-----------|------------------------------|-------------------|
+| hg19     | GM12878   | GSE63525_GM12878_insitu_primary+replicate_combined.hic | GM12878_combined |
+| hg19     | K562      | GSE63525_K562_combined.hic | K562 |
+| hg19     | IMR90     | GSE63525_IMR90_combined.hic | IMR90 |
 
 - download the HiC files from GEO and convert them to `cool` format using `hic2cool` tool
 
