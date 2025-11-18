@@ -7,10 +7,11 @@
 
 - two Micro-C datasets from the 4D Nucleome project, two cell lines: HFF and H1hESC
 - Akita model
-    - resolution: 2048
-    - span size: 1048576 (2048 * 512)
+  - resolution: 2048
+  - span size: 1048576 (2048 * 512)
+- training configurations: <https://github.com/calico/basenji/tree/master/manuscripts/akita/data>
 
-````bash
+```bash
 mkdir -p tmp/akita/data/cool_files
 # found data url from https://nbviewer.org/github/gfudenberg/basenji/blob/master/manuscripts/akita/tutorial.ipynb
 # https://storage.googleapis.com/basenji_hic/tutorials/coolers/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool
@@ -20,8 +21,31 @@ wget -O tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool htt
 
 ```
 
+## Predict using the akita model
+
+```bash
+git clone https://github.com/calico/basenji.git tmp/akita/basenji
+cd tmp/akita/basenji
+conda create -n basenji python=3.8 tensorflow-gpu=2.8 -c default -c conda-forges -c conda-forge -c nvidia
+conda activate basenji
+# update the environment.yml to use python 3.9 and tensorflow-gpu 2.8
+# conda env create -f environment.yml
+# conda install tensorflow-gpu=2.8
+pip install -r requirements.txt
+python setup.py develop --no-deps
+
+# Download the model
+cd manuscripts/akita
+sh get_model.sh
+sh get_data.sh
+
+# modify the explore_model.ipynb to load the downloaded model and predict on the two Micro-C datasets
+# also generate the train/val/test numpy files for EpiFold training
+```
+
 ## Prepare the data for our experiments and train our model
-Default resolution of these two datasets is 2048, we will use a span size of 1048576 (2048 * 512) and a step size of  204800 (2048 * 100).
+
+Default resolution of these two datasets is 2048, we will use a span size of 1048576 (2048 *512) and a step size of  204800 (2048* 100).
 
 ```bash
 conda activate epifold
@@ -83,18 +107,4 @@ python paper/src/train.py \
     --output_dir tmp/akita/EpiFold/MicroC_1MB_multitask_4 \
     --learning_rate 0.0003 --target_normalization ove --target_crop_size 16 \
     --window_size 1_048_576 --max_epochs 50 --devices 0,1
-```
-
-## Predict using the akita model
-
-```bash
-git clone https://github.com/calico/basenji.git tmp/akita/basenji
-cd tmp/akita/basenji
-conda env create -f environment.yml
-conda install tensorflow-gpu
-python setup.py develop --no-deps
-
-# Download the data
-bash get_data.sh
-
 ```

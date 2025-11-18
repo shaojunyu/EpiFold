@@ -6,7 +6,8 @@ import grelu.io.bigwig
 import pandas as pd
 import numpy as np
 from torch.utils.data import Dataset
-from typing import List, Union, Optional
+from typing import List, Union, Optional, Tuple
+
 from .augment import get_multipliers, split_idx
 from cooltools.lib.numutils import (
     observed_over_expected,
@@ -298,3 +299,37 @@ class ChromatinInteractionDataset(Dataset):
             return seq
 
         return seq, torch.tensor(label, dtype=torch.float32)
+
+
+class AkitaDataset(Dataset):
+    """
+    A dataset class for Akita data.
+    The dataset loads preprocessed numpy files by Akita pipeline for inputs and targets.
+    """
+
+    def __init__(
+        self,
+        input_numpy_file: str,
+        target_numpy_file: str,
+        cell_type: Optional[str] = None,
+    ) -> None:
+        super().__init__()
+        self.input_numpy_file = input_numpy_file
+        self.target_numpy_file = target_numpy_file
+        self.cell_type = cell_type
+        self.inputs = np.load(self.input_numpy_file, mmap_mode="r")
+        self.targets = np.load(self.target_numpy_file, mmap_mode="r")
+
+        self.prediction_mode = False
+
+    def __len__(self) -> int:
+        return self.inputs.shape[0]
+
+    def __getitem__(
+        self, idx: int
+    ) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
+        input_seq = torch.tensor(self.inputs[idx], dtype=torch.float32)
+        if self.prediction_mode:
+            return input_seq
+        target_mat = torch.tensor(self.targets[idx], dtype=torch.float32)
+        return input_seq, target_mat
