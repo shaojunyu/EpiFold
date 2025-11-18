@@ -26,7 +26,7 @@ wget -O tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool htt
 ```bash
 git clone https://github.com/calico/basenji.git tmp/akita/basenji
 cd tmp/akita/basenji
-conda create -n basenji python=3.8 tensorflow-gpu=2.8 -c default -c conda-forges -c conda-forge -c nvidia
+conda create -n basenji python=3.9 tensorflow-gpu=2.8 -c default -c conda-forge -c nvidia
 conda activate basenji
 # update the environment.yml to use python 3.9 and tensorflow-gpu 2.8
 # conda env create -f environment.yml
