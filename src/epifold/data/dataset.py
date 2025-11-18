@@ -329,7 +329,12 @@ class AkitaDataset(Dataset):
         self, idx: int
     ) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
         input_seq = torch.tensor(self.inputs[idx], dtype=torch.float32)
+        # input_seq shape: (L, 4), need to transpose to (4, L)
+        input_seq = input_seq.permute(1, 0)
+
         if self.prediction_mode:
             return input_seq
-        target_mat = torch.tensor(self.targets[idx], dtype=torch.float32)
-        return input_seq, target_mat
+        target = torch.tensor(self.targets[idx], dtype=torch.float32)
+        target = target.permute(1, 0)
+
+        return input_seq, target

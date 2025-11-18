@@ -39,7 +39,12 @@ def init_args() -> argparse.Namespace:
         help="directory to save models",
         required=True,
     )
-
+    parser.add_argument(
+        "--devices",
+        type=str,
+        default="auto",
+        help="list of devices (0,1) to use; auto means use all available devices",
+    )
     parser.add_argument(
         "--learning_rate",
         type=float,
@@ -47,9 +52,15 @@ def init_args() -> argparse.Namespace:
         help="learning rate",
     )
     parser.add_argument(
+        "--batch_size",
+        type=int,
+        default=4,
+        help="batch size",
+    )
+    parser.add_argument(
         "--max_epochs",
         type=int,
-        default=50,
+        default=100,
         help="maximum number of epochs",
     )
     parser.add_argument(
@@ -137,11 +148,11 @@ def main():
         user_model_params = {}
 
     model_params = {
-        "input_seq_len": 1048576,
+        "input_seq_len": 1_048_576,
         "input_channels": 4,
         "chunk_size": 2048,  # resolution of the Hi-C data
-        "embedding_dim": 256,
-        "target_crop_size": 16,
+        "embedding_dim": 128,
+        "target_crop_size": 32,
         "n_tasks": 5,
         "diagonal_offset": 2,
         "target_shape": args.target_shape,
