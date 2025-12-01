@@ -294,7 +294,7 @@ class Conv2dTower(nn.Module):
                 self.out_channels = int(out_channels)
             else:
                 in_channels = out_channels
-                out_channels = out_channels * channel_mult
+                out_channels = int(out_channels * channel_mult)
                 dilation = dilation * dilation_mult
 
     def forward(self, x: Tensor) -> Tensor:
