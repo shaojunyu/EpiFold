@@ -1,4 +1,4 @@
-embedding_dim: 64
+embedding_dim: 96
 encoder_params:
     n_blocks: 12
     stem_kernel_size: 11
@@ -22,7 +22,7 @@ transformer_params:
     ff_dropout: 0.05
 decoder_params:
     n_blocks: 9
-    stem_channels: 64
+    stem_channels: 96
     stem_kernel_size: 3
     channel_init: 64
     kernel_size: 3
