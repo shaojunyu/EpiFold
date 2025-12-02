@@ -141,6 +141,19 @@ class ChromatinInteractionDataset(Dataset):
                 np.log2(clr.matrix(balance=self.balance).fetch(region) + 1)
                 for clr in self.cool
             ]
+            if self.target_crop_size > 0:
+                dat = [
+                    d[
+                        self.target_crop_size : -self.target_crop_size,
+                        self.target_crop_size : -self.target_crop_size,
+                    ]
+                    for d in dat
+                ]
+            if self.target_shape == "upper_tri":
+                # return only the upper triangle of the matrix to a 1D vector
+                dat = [
+                    d[np.triu_indices(d.shape[0], k=self.diagonal_offset)] for d in dat
+                ]
             dat = np.stack(dat)
 
         elif self.target_normalization == "ove":
