@@ -49,6 +49,7 @@ Default resolution of these two datasets is 2048, we will use a span size of 104
 
 ```bash
 conda activate epifold
+# 1MB long range data preparation, 2048 * 512 = 1,048,576
 python paper/src/preprocess.py \
     --cool_file tmp/akita/data/cool_files/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool \
     --span_size 1_048_576 --step_size 204800 \
@@ -59,6 +60,18 @@ python paper/src/preprocess.py \
     --span_size 1_048_576 --step_size 204800 \
     --output_dir tmp/akita/data/H1hESC_MicroC_1MB_preprocessed
 
+# 1.5MB long range data preparation, 2048 * 768 = 1,572,864
+python paper/src/preprocess.py \
+    --cool_file tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
+    --span_size 1_572_864 --step_size 314572 \
+    --output_dir tmp/akita/data/H1hESC_MicroC_1.5MB_preprocessed
+
+python paper/src/preprocess.py \
+    --cool_file tmp/akita/data/cool_files/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool \
+    --span_size 1_572_864 --step_size 314572 \
+    --output_dir tmp/akita/data/HFF_MicroC_1.5MB_preprocessed
+
+# 2MB long range data preparation, 2048 * 1000 = 20400
 python paper/src/preprocess.py \
     --cool_file tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
     --span_size 2097152 --step_size 409600 \
@@ -78,6 +91,44 @@ srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 16 --mem 80G \
     --output_dir tmp/akita/EpiFold/H1hESC_MicroC_2MB_Dec2 \
     --max_epochs 100 \
     --window_size 2_097_152 --devices 0
+
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:h100:1 -c 16 --mem 80G \
+    python paper/src/train.py \
+    --model_params paper/src/model_config_Akita.yaml \
+    --intervals_file tmp/akita/data/H1hESC_MicroC_2MB_preprocessed/intervals.csv \
+    --cool_file tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
+    --output_dir tmp/akita/EpiFold/H1hESC_MicroC_2MB_Dec2_h100_dropout0.5_ove \
+    --max_epochs 100 \
+    --target_normalization ove \
+    --window_size 2_097_152 --devices 0 --target_crop_size 32
+
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 16 --mem 80G \
+    python paper/src/train.py \
+    --model_params paper/src/model_config_Akita.yaml \
+    --intervals_file tmp/akita/data/H1hESC_MicroC_2MB_preprocessed/intervals.csv \
+    --cool_file tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
+    --output_dir tmp/akita/EpiFold/H1hESC_MicroC_2MB_Dec2_a100_dropout0.5 \
+    --max_epochs 100 \
+    --batch_size 2 \
+    --window_size 2_097_152 --devices 0 --target_crop_size 32
+
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 16 --mem 80G \
+    python paper/src/train.py \
+    --model_params paper/src/model_config_Akita.yaml \
+    --intervals_file tmp/akita/data/HFF_MicroC_2MB_preprocessed/intervals.csv \
+    --cool_file tmp/akita/data/cool_files/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool \
+    --output_dir tmp/akita/EpiFold/HFF_MicroC_2MB_Dec2_a100_dropout0.5 \
+    --max_epochs 100 --batch_size 2 \
+    --window_size 2_097_152 --devices 0 --target_crop_size 32
+
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:h100:1 -c 16 --mem 80G \
+    python paper/src/train.py \
+    --model_params paper/src/model_config_Akita.yaml \
+    --intervals_file tmp/akita/data/HFF_MicroC_2MB_preprocessed/intervals.csv \
+    --cool_file tmp/akita/data/cool_files/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool \
+    --output_dir tmp/akita/EpiFold/HFF_MicroC_2MB_Dec2_h100_dropout0.5 \
+    --max_epochs 100 \
+    --window_size 2_097_152 --devices 0 --target_crop_size 32
 
 # train the model on the 2MB long range data
 python paper/src/train.py \
