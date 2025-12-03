@@ -223,15 +223,15 @@ def main():
 
     # plot model
     # print model summary
-    # logger.info(
-    #     f"Encoder receptive field: {lighting_model.model.seq_encoder.receptive_field}"
-    # )
-    # logger.info(
-    #     f"Decoder receptive field: {lighting_model.model.decoder.tower.receptive_field}"
-    # )
-    # logger.info(
-    #     f"Embedding length for each chunk before projection: {lighting_model.model.encoder_output_seq_len}"
-    # )
+    logger.info(
+        f"Encoder receptive field: {lighting_model.model.seq_encoder.receptive_field}"
+    )
+    logger.info(
+        f"Decoder receptive field: {lighting_model.model.decoder.tower.receptive_field}"
+    )
+    logger.info(
+        f"Embedding length for each chunk before projection: {lighting_model.model.encoder_output_seq_len}"
+    )
 
     # train the model
     logger.info("Starting training")
