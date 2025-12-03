@@ -171,34 +171,42 @@ def init_args() -> argparse.Namespace:
         help="shape of the target output, either upper_tri 1D vector or square matrix",
         choices=["upper_tri", "matrix"],
     )
+    parser.add_argument(
+        "--akita",
+        action="store_true",
+        help="if set, will use Akita data settings",
+        default=False,
+    )
     return parser.parse_args()
 
 
 def init_dataset(args: argparse.Namespace) -> tuple:
-    intervals = pd.read_csv(args.intervals_file)
-    # use akita interval file
-    # intervals = pd.read_table(args.intervals_file, sep="\t", header=None)
-    # set colnames: chrom, start, end, split
-    # intervals.columns = ["chrom", "start", "end", "split"]
-
-    # check all the intervals are in the same length
-    if not all(intervals["end"] - intervals["start"] == args.window_size):
-        raise ValueError(
-            f"All intervals must have the same length of {args.window_size}, "
-            f"but found different lengths in the intervals file."
-        )
     val_chroms = five_fold_config(args.use_fold)["val_chroms"]
     test_chroms = five_fold_config(args.use_fold)["test_chroms"]
 
-    # split the regions into train, val, test
-    val = intervals[intervals["chrom"].isin(val_chroms)].reset_index(drop=True)
-    test = intervals[intervals["chrom"].isin(test_chroms)].reset_index(drop=True)
-    train = intervals[~intervals["chrom"].isin(val_chroms + test_chroms)].reset_index(
-        drop=True
-    )
-    # train = intervals[intervals["split"] == "train"].reset_index(drop=True)
-    # val = intervals[intervals["split"] == "valid"].reset_index(drop=True)
-    # test = intervals[intervals["split"] == "test"].reset_index(drop=True)
+    if args.akita:
+        # use akita interval file
+        intervals = pd.read_table(args.intervals_file, sep="\t", header=None)
+        # set colnames: chrom, start, end, split
+        intervals.columns = ["chrom", "start", "end", "split"]
+        train = intervals[intervals["split"] == "train"].reset_index(drop=True)
+        val = intervals[intervals["split"] == "valid"].reset_index(drop=True)
+        test = intervals[intervals["split"] == "test"].reset_index(drop=True)
+    else:
+        intervals = pd.read_csv(args.intervals_file)
+        # check all the intervals are in the same length
+        if not all(intervals["end"] - intervals["start"] == args.window_size):
+            raise ValueError(
+                f"All intervals must have the same length of {args.window_size}, "
+                f"but found different lengths in the intervals file."
+            )
+
+        # split the regions into train, val, test
+        val = intervals[intervals["chrom"].isin(val_chroms)].reset_index(drop=True)
+        test = intervals[intervals["chrom"].isin(test_chroms)].reset_index(drop=True)
+        train = intervals[
+            ~intervals["chrom"].isin(val_chroms + test_chroms)
+        ].reset_index(drop=True)
 
     # for debugging
     if args.debug:
@@ -206,7 +214,7 @@ def init_dataset(args: argparse.Namespace) -> tuple:
         train = train.sample(frac=0.5, random_state=42)
         val = val.sample(frac=0.5, random_state=42)
         test = test.sample(frac=0.2, random_state=42)
-    print("args.balance:", args.balance)
+
     train_ds = epifold.data.dataset.ChromatinInteractionDataset(
         intervals=train,
         cool_files=args.cool_files,
@@ -431,17 +439,17 @@ def main():
     if local_rank == 0:
         # best model
         # best_checkpoint = trainer.checkpoint_callback.best_model_path
-        # logger.info("Best model: %s", best_checkpoint)
-        # model = epifold.lighting.EpiFoldLightning.load_from_checkpoint(best_checkpoint)
-        # model.eval()
+        logger.info("Best model: %s", best_checkpoint)
+        model = epifold.lighting.EpiFoldLightning.load_from_checkpoint(best_checkpoint)
+        model.eval()
 
         # predict on the test set
-        # preds = lighting_model.predict_on_dataset(
-        #     test_ds, devices=[devices[0]] if len(devices) > 0 else "cpu"
-        # )
+        preds = lighting_model.predict_on_dataset(
+            test_ds, devices=[devices[0]] if len(devices) > 0 else "cpu"
+        )
 
         # save the predictions
-        # np.save(os.path.join(args.output_dir, "preds.npy"), preds)
+        np.save(os.path.join(args.output_dir, "preds.npy"), preds)
 
         # get the test output
         # y = torch.stack([x[1] for x in test_ds]).detach().cpu().numpy()
