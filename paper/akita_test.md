@@ -171,4 +171,34 @@ srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 16 --mem 80G \
     python paper/src/train_on_akita_data.py \
     --model_params paper/src/model_config_Akita.yaml \
     --max_epochs 150 --output_dir tmp/akita/EpiFold/MicroC_1MB_multitask_Nov20_E96_Epoch150
+
+# Dec 2 dropout change
+
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:h100:1 -c 16 --mem 80G \
+    python paper/src/train.py \
+    --model_params paper/src/model_config_Akita.yaml \
+    --intervals_file tmp/akita/data/H1hESC_MicroC_2MB_preprocessed/intervals.csv \
+    --cool_file tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
+    --output_dir tmp/akita/EpiFold/H1hESC_MicroC_2MB_Dec2_h100_dropout0.5_diagonal2 \
+    --max_epochs 100 \
+    --window_size 2_097_152 --devices 0 --target_crop_size 32 --diagonal_offset 2
+
+
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:h100:1 -c 16 --mem 80G \
+    python paper/src/train.py \
+    --model_params paper/src/model_config_Akita.yaml \
+    --intervals_file tmp/akita/data/H1hESC_MicroC_2MB_preprocessed/intervals.csv \
+    --cool_file tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
+    --max_epochs 100 \
+    --window_size 2_097_152 --devices 0 --target_crop_size 64 --diagonal_offset 2 \
+    --output_dir tmp/akita/EpiFold/H1hESC_MicroC_2MB_Dec2_h100_dropout0.5_diagonal2_crop64
+
+
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:h100:1 -c 16 --mem 80G \
+    python paper/src/train.py \
+    --model_params paper/src/model_config_Akita.yaml \
+    --intervals_file tmp/akita/data/H1hESC_MicroC_2MB_preprocessed/intervals.csv \
+    --cool_file tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool,tmp/akita/data/cool_files/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool \
+    --output_dir tmp/akita/EpiFold/MicroC_2MB_multitask_Dec2_h100_dropout0.5_diagonal2 \
+    --window_size 2_097_152 --devices 0 --target_crop_size 32 --diagonal_offset 2
 ```

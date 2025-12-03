@@ -9,7 +9,7 @@ encoder_params:
     pool_func: "max"
     pool_size: 2
     residual: True
-    dropout: 0.4
+    dropout: 0.5
     order: ACNDR
 transformer_params:
     n_blocks: 1
