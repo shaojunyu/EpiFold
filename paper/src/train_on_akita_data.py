@@ -28,7 +28,7 @@ def set_seed(seed=42):
     torch.cuda.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
     # Ensure deterministic behavior
-    torch.backends.cudnn.deterministic = True
+    # torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
     # PyTorch Lightning also needs to be seeded
     pl.seed_everything(seed, workers=True)
@@ -129,9 +129,10 @@ def init_dataset(args: argparse.Namespace) -> tuple:
 def main():
     # init args
     args = init_args()
-    
+
     # Set random seed (before all operations)
-    set_seed(args.seed)    # make output directory
+    set_seed(args.seed)
+    # make output directory
     os.makedirs(args.output_dir, exist_ok=True)
 
     # get the local rank, used for distributed training
