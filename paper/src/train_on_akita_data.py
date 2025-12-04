@@ -122,6 +122,7 @@ def main():
     logger.info("Number of GPUs: %d", torch.cuda.device_count())
     logger.info("Started")
     logger.info("Starting training with args: %s", args)
+    logger.info("cmd: %s", " ".join(sys.argv))
 
     # init datasets
     (
@@ -144,6 +145,8 @@ def main():
     if args.model_params:
         with open(args.model_params, "r") as f:
             user_model_params = yaml.safe_load(f)
+        # copy the model params file to the output directory
+        os.system(f"cp {args.model_params} {args.output_dir}/model_params.yaml")
     else:
         user_model_params = {}
 
@@ -255,10 +258,10 @@ def main():
         np.save(os.path.join(args.output_dir, "preds.npy"), preds)
 
         # get the test output
-        # y = torch.stack([x[1] for x in test_ds]).detach().cpu().numpy()
+        y = torch.stack([x[1] for x in test_ds]).detach().cpu().numpy()
         # MSE Loss
-        # test_loss = np.mean((preds - y) ** 2)
-        # logger.info("Test loss: %s", test_loss)
+        test_loss = np.mean((preds - y) ** 2)
+        logger.info("Test loss: %s", test_loss)
 
         # print model
         logger.info("Finished")
