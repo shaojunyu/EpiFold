@@ -7,6 +7,7 @@ import torch
 import pytorch_lightning as pl
 import pandas as pd
 import numpy as np
+import random
 
 # torch.backends.cuda.matmul.allow_tf32 = True
 # torch.backends.cudnn.benchmark = True
@@ -17,6 +18,22 @@ sys.path.append(os.path.join(script_dir, "../../src"))
 import epifold.data.dataset
 import epifold.model.models
 import epifold.lighting
+
+
+def set_seed(seed=42):
+    """Set all random seeds to ensure reproducibility"""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+    # Ensure deterministic behavior
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
+    # PyTorch Lightning also needs to be seeded
+    pl.seed_everything(seed, workers=True)
+    # Set environment variable to ensure full reproducibility
+    os.environ["PYTHONHASHSEED"] = str(seed)
 
 
 def init_args() -> argparse.Namespace:
@@ -76,6 +93,18 @@ def init_args() -> argparse.Namespace:
         help="shape of the target output, either upper_tri 1D vector or square matrix",
         choices=["upper_tri", "matrix"],
     )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=42,
+        help="random seed for reproducibility",
+    )
+    parser.add_argument(
+        "--patience",
+        type=int,
+        default=30,
+        help="early stopping patience",
+    )
     return parser.parse_args()
 
 
@@ -100,7 +129,9 @@ def init_dataset(args: argparse.Namespace) -> tuple:
 def main():
     # init args
     args = init_args()
-    # make output directory
+    
+    # Set random seed (before all operations)
+    set_seed(args.seed)    # make output directory
     os.makedirs(args.output_dir, exist_ok=True)
 
     # get the local rank, used for distributed training
@@ -120,6 +151,7 @@ def main():
     logger.info("Hostname: %s", os.uname().nodename)
     logger.info("GPU type: %s", torch.cuda.get_device_name(local_rank))
     logger.info("Number of GPUs: %d", torch.cuda.device_count())
+    logger.info("Random seed: %d", args.seed)
     logger.info("Started")
     logger.info("Starting training with args: %s", args)
     logger.info("cmd: %s", " ".join(sys.argv))
@@ -204,7 +236,7 @@ def main():
         "output_dir": args.output_dir,
         "checkpoint": True,
         "early_stopping": True,
-        "patience": 20,
+        "patience": args.patience,
     }
 
     scheduler_params = {
@@ -212,6 +244,22 @@ def main():
         "T_max": args.max_epochs,
         "eta_min": 0,
     }
+
+    # Save complete configuration information
+    config_info = {
+        "seed": args.seed,
+        "hostname": os.uname().nodename,
+        "gpu": torch.cuda.get_device_name(local_rank),
+        "cuda_version": torch.version.cuda,
+        "pytorch_version": torch.__version__,
+        "model_params": model_params,
+        "train_params": train_params,
+        "scheduler_params": scheduler_params,
+        "command": " ".join(sys.argv),
+    }
+
+    with open(os.path.join(args.output_dir, "config.yaml"), "w") as f:
+        yaml.dump(config_info, f)
 
     # create the model
     lighting_model = epifold.lighting.EpiFoldLightning(

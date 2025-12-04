@@ -1,6 +1,6 @@
 embedding_dim: 96
 encoder_params:
-    n_blocks: 9
+    n_blocks: 12
     stem_kernel_size: 11
     stem_channels: 96
     channel_init: 64
@@ -9,7 +9,7 @@ encoder_params:
     pool_func: "max"
     pool_size: 2
     residual: True
-    dropout: 0.5
+    dropout: 0.4
     order: ACNDR
 transformer_params:
     n_blocks: 1
