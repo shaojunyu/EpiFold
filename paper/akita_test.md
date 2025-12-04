@@ -208,10 +208,12 @@ srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:h100:1 -c 16 --mem 80G \
     --model_params paper/src/model_config_Akita_data.yaml \
     --max_epochs 150 --output_dir tmp/akita/EpiFold/Dec3/akita_data_h100
 
-python paper/src/train.py \
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 16 --mem 80G \
+    python paper/src/train.py \
     --model_params paper/src/model_config_Akita.yaml \
     --intervals_file tmp/akita/basenji/manuscripts/akita/data/sequences.bed \
     --akita \
+    --max_epochs 100 \
     --cool_file tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
     --output_dir tmp/akita/EpiFold/Dec3/Akita_bed \
     --window_size 1_048_576 --devices 0 --target_crop_size 16 --diagonal_offset 2
