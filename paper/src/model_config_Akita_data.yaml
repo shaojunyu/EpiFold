@@ -21,7 +21,7 @@ transformer_params:
     attn_dropout: 0.05
     ff_dropout: 0.05
 decoder_params:
-    n_blocks: 10
+    n_blocks: 9
     stem_channels: 96
     stem_kernel_size: 3
     channel_init: 64
