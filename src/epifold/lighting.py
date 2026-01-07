@@ -158,7 +158,7 @@ class EpiFoldLightning(pl.LightningModule):
             devices=self.train_params["devices"],
             # precision="bf16",
             max_epochs=self.train_params["max_epochs"],
-            gradient_clip_val=10,
+            gradient_clip_val=self.train_params.get("gradient_clip_val", 1.0),
             logger=logger,
             callbacks=callbacks,
             accumulate_grad_batches=self.train_params["accumulate_grad_batches"]

@@ -12,7 +12,7 @@ encoder_params:
     dropout: 0.4
     order: ACNDR
 transformer_params:
-    n_blocks: 1
+    n_blocks: 3
     n_heads: 8
     n_pos_features: 64
     key_len: 64
@@ -29,5 +29,5 @@ decoder_params:
     dilation_mult: 1.75
     norm: True
     residual: True
-    dropout: 0.5
+    dropout: 0.4
     order: ACNDR

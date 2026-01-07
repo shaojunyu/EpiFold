@@ -110,18 +110,18 @@ def init_args() -> argparse.Namespace:
 
 def init_dataset(args: argparse.Namespace) -> tuple:
     train_ds = epifold.data.dataset.AkitaDataset(
-        input_numpy_file="tmp/akita/basenji/manuscripts/akita/akita_train_inputs.npy",
-        target_numpy_file="tmp/akita/basenji/manuscripts/akita/akita_train_targets.npy",
+        input_numpy_file="paper/notebooks/akita/data/1m/akita_numpy/train_inputs.npy",
+        target_numpy_file="paper/notebooks/akita/data/1m/akita_numpy/train_targets.npy",
     )
 
     test_ds = epifold.data.dataset.AkitaDataset(
-        input_numpy_file="tmp/akita/basenji/manuscripts/akita/akita_test_inputs.npy",
-        target_numpy_file="tmp/akita/basenji/manuscripts/akita/akita_test_targets.npy",
+        input_numpy_file="paper/notebooks/akita/data/1m/akita_numpy/test_inputs.npy",
+        target_numpy_file="paper/notebooks/akita/data/1m/akita_numpy/test_targets.npy",
     )
 
     val_ds = epifold.data.dataset.AkitaDataset(
-        input_numpy_file="tmp/akita/basenji/manuscripts/akita/akita_val_inputs.npy",
-        target_numpy_file="tmp/akita/basenji/manuscripts/akita/akita_val_targets.npy",
+        input_numpy_file="paper/notebooks/akita/data/1m/akita_numpy/valid_inputs.npy",
+        target_numpy_file="paper/notebooks/akita/data/1m/akita_numpy/valid_targets.npy",
     )
     return (train_ds, val_ds, test_ds)
 
@@ -189,7 +189,7 @@ def main():
         "chunk_size": 2048,  # resolution of the Hi-C data
         "embedding_dim": 128,
         "target_crop_size": 32,
-        "n_tasks": 5,
+        "n_tasks": 2,
         "diagonal_offset": 2,
         "target_shape": args.target_shape,
         "use_symmetric2d": args.use_symmetric2d,
@@ -238,12 +238,13 @@ def main():
         "checkpoint": True,
         "early_stopping": True,
         "patience": args.patience,
+        "gradient_clip_val": 1.0,
     }
 
     scheduler_params = {
-        "warmup_epochs": 5,
+        "warmup_epochs": 15,
         "T_max": args.max_epochs,
-        "eta_min": 0,
+        "eta_min": 1e-6,
     }
 
     # Save complete configuration information
