@@ -87,7 +87,7 @@ def init_args() -> argparse.Namespace:
     parser.add_argument(
         "--window_size",
         type=int,
-        default=4_000_000,  # 4 Mb
+        default=2_000_000,  # 2 Mb
         help="genome window size",
     )
     parser.add_argument(
@@ -149,7 +149,7 @@ def init_args() -> argparse.Namespace:
     parser.add_argument(
         "--max_epochs",
         type=int,
-        default=50,
+        default=200,
         help="maximum number of epochs",
     )
     parser.add_argument(
@@ -167,15 +167,9 @@ def init_args() -> argparse.Namespace:
     parser.add_argument(
         "--target_shape",
         type=str,
-        default="upper_tri",
+        default="matrix",
         help="shape of the target output, either upper_tri 1D vector or square matrix",
         choices=["upper_tri", "matrix"],
-    )
-    parser.add_argument(
-        "--akita",
-        action="store_true",
-        help="if set, will use Akita data settings",
-        default=False,
     )
     return parser.parse_args()
 
@@ -184,29 +178,20 @@ def init_dataset(args: argparse.Namespace) -> tuple:
     val_chroms = five_fold_config(args.use_fold)["val_chroms"]
     test_chroms = five_fold_config(args.use_fold)["test_chroms"]
 
-    if args.akita:
-        # use akita interval file
-        intervals = pd.read_table(args.intervals_file, sep="\t", header=None)
-        # set colnames: chrom, start, end, split
-        intervals.columns = ["chrom", "start", "end", "split"]
-        train = intervals[intervals["split"] == "train"].reset_index(drop=True)
-        val = intervals[intervals["split"] == "valid"].reset_index(drop=True)
-        test = intervals[intervals["split"] == "test"].reset_index(drop=True)
-    else:
-        intervals = pd.read_csv(args.intervals_file)
-        # check all the intervals are in the same length
-        if not all(intervals["end"] - intervals["start"] == args.window_size):
-            raise ValueError(
-                f"All intervals must have the same length of {args.window_size}, "
-                f"but found different lengths in the intervals file."
-            )
+    intervals = pd.read_csv(args.intervals_file)
+    # check all the intervals are in the same length
+    if not all(intervals["end"] - intervals["start"] == args.window_size):
+        raise ValueError(
+            f"All intervals must have the same length of {args.window_size}, "
+            f"but found different lengths in the intervals file."
+        )
 
-        # split the regions into train, val, test
-        val = intervals[intervals["chrom"].isin(val_chroms)].reset_index(drop=True)
-        test = intervals[intervals["chrom"].isin(test_chroms)].reset_index(drop=True)
-        train = intervals[
-            ~intervals["chrom"].isin(val_chroms + test_chroms)
-        ].reset_index(drop=True)
+    # split the regions into train, val, test
+    val = intervals[intervals["chrom"].isin(val_chroms)].reset_index(drop=True)
+    test = intervals[intervals["chrom"].isin(test_chroms)].reset_index(drop=True)
+    train = intervals[~intervals["chrom"].isin(val_chroms + test_chroms)].reset_index(
+        drop=True
+    )
 
     # for debugging
     if args.debug:
@@ -438,7 +423,7 @@ def main():
     # predict only on the main process
     if local_rank == 0:
         # best model
-        # best_checkpoint = trainer.checkpoint_callback.best_model_path
+        best_checkpoint = trainer.checkpoint_callback.best_model_path
         logger.info("Best model: %s", best_checkpoint)
         model = epifold.lighting.EpiFoldLightning.load_from_checkpoint(best_checkpoint)
         model.eval()
