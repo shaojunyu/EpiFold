@@ -105,23 +105,40 @@ def init_args() -> argparse.Namespace:
         default=30,
         help="early stopping patience",
     )
+    parser.add_argument(
+        "--rc_augment",
+        action="store_true",
+        help="apply reverse complement augmentation to DNA sequences by expanding the training set",
+        default=False,
+    )
+    parser.add_argument(
+        "--rc_augment_ratio",
+        type=float,
+        default=0.1,
+        help="ratio of samples to augment with RC (default: 0.1 for 10%)",
+    )
     return parser.parse_args()
 
 
 def init_dataset(args: argparse.Namespace) -> tuple:
     train_ds = epifold.data.dataset.AkitaDataset(
-        input_numpy_file="paper/notebooks/akita/data/1m/akita_numpy/train_inputs.npy",
-        target_numpy_file="paper/notebooks/akita/data/1m/akita_numpy/train_targets.npy",
+        input_numpy_file="paper/notebooks/akita/data/1m_onehot/akita_numpy/train_inputs.npy",
+        target_numpy_file="paper/notebooks/akita/data/1m_onehot/akita_numpy/train_targets.npy",
+        rc_augment=args.rc_augment,
+        rc_augment_ratio=args.rc_augment_ratio,
+        rc_augment_seed=args.seed,  # Use same seed as training for reproducibility
     )
 
     test_ds = epifold.data.dataset.AkitaDataset(
-        input_numpy_file="paper/notebooks/akita/data/1m/akita_numpy/test_inputs.npy",
-        target_numpy_file="paper/notebooks/akita/data/1m/akita_numpy/test_targets.npy",
+        input_numpy_file="paper/notebooks/akita/data/1m_onehot/akita_numpy/test_inputs.npy",
+        target_numpy_file="paper/notebooks/akita/data/1m_onehot/akita_numpy/test_targets.npy",
+        rc_augment=False,  # No augmentation for test set
     )
 
     val_ds = epifold.data.dataset.AkitaDataset(
-        input_numpy_file="paper/notebooks/akita/data/1m/akita_numpy/valid_inputs.npy",
-        target_numpy_file="paper/notebooks/akita/data/1m/akita_numpy/valid_targets.npy",
+        input_numpy_file="paper/notebooks/akita/data/1m_onehot/akita_numpy/valid_inputs.npy",
+        target_numpy_file="paper/notebooks/akita/data/1m_onehot/akita_numpy/valid_targets.npy",
+        rc_augment=False,  # No augmentation for validation set
     )
     return (train_ds, val_ds, test_ds)
 
@@ -182,6 +199,10 @@ def main():
         os.system(f"cp {args.model_params} {args.output_dir}/model_params.yaml")
     else:
         user_model_params = {}
+
+    data_params = {
+        "rc_augment": args.rc_augment,
+    }
 
     model_params = {
         "input_seq_len": 1_048_576,
@@ -265,6 +286,7 @@ def main():
 
     # create the model
     lighting_model = epifold.lighting.EpiFoldLightning(
+        data_params=data_params,
         model_params=model_params,
         train_params=train_params,
         scheduler_params=scheduler_params,

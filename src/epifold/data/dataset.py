@@ -318,6 +318,14 @@ class AkitaDataset(Dataset):
     """
     A dataset class for Akita data.
     The dataset loads preprocessed numpy files by Akita pipeline for inputs and targets.
+
+    Args:
+        input_numpy_file: Path to input numpy file
+        target_numpy_file: Path to target numpy file
+        cell_type: Optional cell type identifier
+        rc_augment: If True, augment training set by adding reverse complement copies
+        rc_augment_ratio: Ratio of samples to augment with RC (default: 0.1 for 10%)
+        rc_augment_seed: Random seed for selecting which samples to augment
     """
 
     def __init__(
@@ -325,29 +333,76 @@ class AkitaDataset(Dataset):
         input_numpy_file: str,
         target_numpy_file: str,
         cell_type: Optional[str] = None,
+        rc_augment: bool = False,
+        rc_augment_ratio: float = 0.1,
+        rc_augment_seed: int = 42,
     ) -> None:
         super().__init__()
         self.input_numpy_file = input_numpy_file
         self.target_numpy_file = target_numpy_file
         self.cell_type = cell_type
+        self.rc_augment = rc_augment
+        self.rc_augment_ratio = rc_augment_ratio
         self.inputs = np.load(self.input_numpy_file, mmap_mode="r")
         self.targets = np.load(self.target_numpy_file, mmap_mode="r")
 
         self.prediction_mode = False
 
+        # Build index mapping for RC augmentation
+        # If rc_augment=True, expand dataset by adding RC copies of selected samples
+        if self.rc_augment:
+            n_original = self.inputs.shape[0]
+            n_rc = int(n_original * rc_augment_ratio)
+
+            # Randomly select which samples to augment with RC
+            rng = np.random.RandomState(rc_augment_seed)
+            self.rc_indices = rng.choice(n_original, size=n_rc, replace=False)
+
+            # Create index mapping:
+            # indices [0, n_original) -> original samples
+            # indices [n_original, n_original+n_rc) -> RC augmented samples
+            self.index_map = []
+            self.is_rc = []
+
+            # Add all original samples
+            for i in range(n_original):
+                self.index_map.append(i)
+                self.is_rc.append(False)
+
+            # Add RC augmented samples
+            for i in self.rc_indices:
+                self.index_map.append(i)
+                self.is_rc.append(True)
+        else:
+            # No augmentation, use original indices
+            n_original = self.inputs.shape[0]
+            self.index_map = list(range(n_original))
+            self.is_rc = [False] * n_original
+
     def __len__(self) -> int:
-        return self.inputs.shape[0]
+        return len(self.index_map)
 
     def __getitem__(
         self, idx: int
     ) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
-        input_seq = torch.tensor(self.inputs[idx], dtype=torch.float32)
+        # Get the actual data index and whether to apply RC
+        data_idx = self.index_map[idx]
+        apply_rc = self.is_rc[idx]
+
+        input_seq = torch.tensor(self.inputs[data_idx], dtype=torch.float32)
         # input_seq shape: (L, 4), need to transpose to (4, L)
         input_seq = input_seq.permute(1, 0)
 
+        # Apply reverse complement if this is an RC augmented sample
+        if apply_rc:
+            # Reverse complement: flip both dimensions
+            # (4, L) -> reverse bases (flip dim 0: A<->T, C<->G) and reverse sequence (flip dim 1)
+            input_seq = torch.flip(input_seq, dims=[0, 1])
+
         if self.prediction_mode:
             return input_seq
-        target = torch.tensor(self.targets[idx], dtype=torch.float32)
+
+        target = torch.tensor(self.targets[data_idx], dtype=torch.float32)
         target = target.permute(1, 0)
 
         return input_seq, target
