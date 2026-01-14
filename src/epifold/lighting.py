@@ -138,11 +138,11 @@ class EpiFoldLightning(pl.LightningModule):
         if "early_stopping" in self.train_params:
             if self.train_params["early_stopping"] is True:
                 early_stopping = EarlyStopping(
-                    monitor="val_loss",
+                    monitor=self.train_params.get("monitor", "val_loss"),
                     min_delta=0.00,
-                    patience=self.train_params["patience"],
+                    patience=self.train_params.get("patience", 10),
                     verbose=False,
-                    mode="min",
+                    mode=self.train_params.get("mode", "min"),
                 )
                 callbacks.append(early_stopping)
 
@@ -158,7 +158,7 @@ class EpiFoldLightning(pl.LightningModule):
             devices=self.train_params["devices"],
             # precision="bf16",
             max_epochs=self.train_params["max_epochs"],
-            gradient_clip_val=self.train_params.get("gradient_clip_val", 1.0),
+            gradient_clip_val=self.train_params.get("gradient_clip_val", None),
             logger=logger,
             callbacks=callbacks,
             accumulate_grad_batches=self.train_params["accumulate_grad_batches"]
@@ -227,6 +227,11 @@ class EpiFoldLightning(pl.LightningModule):
     def configure_optimizers(self):
         optimizer = torch.optim.Adam(
             self.parameters(), lr=self.train_params["learning_rate"], weight_decay=0
+        )
+        optimizer = torch.optim.AdamW(
+            self.parameters(),
+            lr=self.train_params["learning_rate"],
+            weight_decay=self.train_params.get("weight_decay", 0.01),
         )
         scheduler1 = torch.optim.lr_scheduler.ConstantLR(
             optimizer=optimizer,

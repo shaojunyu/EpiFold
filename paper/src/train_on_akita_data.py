@@ -259,7 +259,7 @@ def main():
         "checkpoint": True,
         "early_stopping": True,
         "patience": args.patience,
-        "gradient_clip_val": 1.0,
+        # "gradient_clip_val": 10.0,
     }
 
     scheduler_params = {

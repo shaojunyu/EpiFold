@@ -326,6 +326,7 @@ class AkitaDataset(Dataset):
         rc_augment: If True, augment training set by adding reverse complement copies
         rc_augment_ratio: Ratio of samples to augment with RC (default: 0.1 for 10%)
         rc_augment_seed: Random seed for selecting which samples to augment
+        diagonal_offset: Diagonal offset for upper triangle (default: 2)
     """
 
     def __init__(
@@ -336,6 +337,7 @@ class AkitaDataset(Dataset):
         rc_augment: bool = False,
         rc_augment_ratio: float = 0.1,
         rc_augment_seed: int = 42,
+        diagonal_offset: int = 2,
     ) -> None:
         super().__init__()
         self.input_numpy_file = input_numpy_file
@@ -343,6 +345,7 @@ class AkitaDataset(Dataset):
         self.cell_type = cell_type
         self.rc_augment = rc_augment
         self.rc_augment_ratio = rc_augment_ratio
+        self.diagonal_offset = diagonal_offset
         self.inputs = np.load(self.input_numpy_file, mmap_mode="r")
         self.targets = np.load(self.target_numpy_file, mmap_mode="r")
 
@@ -379,6 +382,50 @@ class AkitaDataset(Dataset):
             self.index_map = list(range(n_original))
             self.is_rc = [False] * n_original
 
+    def _reverse_complement_triu(self, triu_vector):
+        """
+        Apply reverse complement to an upper triangle vector.
+        Steps:
+        1. Convert upper triangle vector to full symmetric matrix
+        2. Flip the matrix both vertically and horizontally (RC)
+        3. Extract upper triangle back to vector
+
+        Args:
+            triu_vector: tensor of shape [n_tasks, vec_len] or [vec_len]
+        """
+        # Handle both single task and multi-task cases
+        if triu_vector.dim() == 1:
+            triu_vector = triu_vector.unsqueeze(0)
+            squeeze_output = True
+        else:
+            squeeze_output = False
+
+        n_tasks, vec_len = triu_vector.shape
+
+        # Infer matrix size from vector length
+        n = int(np.sqrt(2 * vec_len + 0.25) - 0.5) + self.diagonal_offset
+
+        # Create empty matrices for all tasks at once [n_tasks, n, n]
+        mats = torch.zeros(n_tasks, n, n, dtype=triu_vector.dtype)
+
+        # Fill upper triangles for all tasks
+        triu_indices = torch.triu_indices(n, n, offset=self.diagonal_offset)
+        mats[:, triu_indices[0], triu_indices[1]] = triu_vector
+
+        # Make symmetric by copying upper to lower (transpose last 2 dims)
+        mats = mats + mats.transpose(1, 2)
+
+        # Reverse complement: flip spatial dimensions for all tasks
+        mats_rc = torch.flip(mats, dims=[1, 2])
+
+        # Extract upper triangles back for all tasks
+        output = mats_rc[:, triu_indices[0], triu_indices[1]]
+
+        if squeeze_output:
+            output = output.squeeze(0)
+
+        return output
+
     def __len__(self) -> int:
         return len(self.index_map)
 
@@ -404,5 +451,10 @@ class AkitaDataset(Dataset):
 
         target = torch.tensor(self.targets[data_idx], dtype=torch.float32)
         target = target.permute(1, 0)
+
+        # Apply RC transformation to target if needed
+        if apply_rc:
+            # Reverse complement the Hi-C contact matrix (upper triangle vector)
+            target = self._reverse_complement_triu(target)
 
         return input_seq, target
