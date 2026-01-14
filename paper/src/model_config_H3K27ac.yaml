@@ -1,4 +1,4 @@
-# input_seq_len: 4_000_000
+# input_seq_len: 2_000_000
 # input_channels: 5
 # chunk_size: 5_000
 embedding_dim: 128
