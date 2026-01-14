@@ -314,6 +314,7 @@ def main():
         "test_chroms": test_chroms,
         "target_crop_size": args.target_crop_size,
         "target_normalization": args.target_normalization,
+        "target_shape": args.target_shape,
         # "bw_max_clip": bw_max_clip,
         "augmentation": {
             "rc": args.rc,
