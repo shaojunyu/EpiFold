@@ -109,6 +109,24 @@ def init_args() -> argparse.Namespace:
         help="Maximum shift of the sequence for traning data augmentation.",
     )
     parser.add_argument(
+        "--n_shifts_per_sample",
+        type=int,
+        default=1,
+        help="Number of random shift versions to generate per sample.",
+    )
+    parser.add_argument(
+        "--target_min_clip",
+        type=float,
+        default=None,
+        help="Minimum value to clip target data to.",
+    )
+    parser.add_argument(
+        "--target_max_clip",
+        type=float,
+        default=None,
+        help="Maximum value to clip target data to.",
+    )
+    parser.add_argument(
         "--target_crop_size",
         type=int,
         default=0,
@@ -233,12 +251,13 @@ def init_dataset(args: argparse.Namespace) -> tuple:
         genome=args.genome,
         bigwig_files=args.bw_files,
         bigwig_transforms=args.bw_transforms,
-        bigwig_signal_max_clip=None,
         target_crop_size=args.target_crop_size,
         rc_augment=args.rc,
-        rc_augment_ratio=1.0,
         max_seq_shift=args.max_seq_shift,
+        n_shifts_per_sample=args.n_shifts_per_sample,
         target_normalization=args.target_normalization,
+        target_min_clip=args.target_min_clip,
+        target_max_clip=args.target_max_clip,
         target_shape=args.target_shape,
         seed=args.seed,
     )
@@ -252,9 +271,10 @@ def init_dataset(args: argparse.Namespace) -> tuple:
         genome=args.genome,
         bigwig_files=args.bw_files,
         bigwig_transforms=args.bw_transforms,
-        bigwig_signal_max_clip=None,
         target_crop_size=args.target_crop_size,
         target_normalization=args.target_normalization,
+        target_min_clip=args.target_min_clip,
+        target_max_clip=args.target_max_clip,
         target_shape=args.target_shape,
     )
 
@@ -267,9 +287,10 @@ def init_dataset(args: argparse.Namespace) -> tuple:
         genome=args.genome,
         bigwig_files=args.bw_files,
         bigwig_transforms=args.bw_transforms,
-        bigwig_signal_max_clip=None,
         target_crop_size=args.target_crop_size,
         target_normalization=args.target_normalization,
+        target_min_clip=args.target_min_clip,
+        target_max_clip=args.target_max_clip,
         target_shape=args.target_shape,
     )
     return (train, val, test, train_ds, val_ds, test_ds, val_chroms, test_chroms)

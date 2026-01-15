@@ -32,24 +32,22 @@ class ChromatinInteractionDataset(Dataset):
             The genome version of the Hi-C data.
         bigwig_files: Union[str, List[str]], optional
             The path to the bigwig files.
-        bigwig_transform: Union[str, List[str]], optional
-            The transform to apply to the bigwig signal.
-        bigwig_signal_max_clip: Union[float, List[float]], optional
-            The maximum value to clip the bigwig signal.
+        bigwig_transforms: Union[str, List[str]], optional
+            The transform to apply to the bigwig signal. Options: 'log', 'sqrt', 'none'.
         target_crop_size: int
             The size to crop the chromatin interaction matrix, 0 means no cropping.
         target_normalization: str
             The normalization method for the Hi-C data, currently only supports 'log2'.
+        target_min_clip: float, optional
+            Minimum value to clip the target data. If None, no clipping is applied.
+        target_max_clip: float, optional
+            Maximum value to clip the target data. If None, no clipping is applied.
         rc_augment: bool
-            Whether to apply reverse complement augmentation. If True, adds RC copies to dataset.
-        rc_augment_ratio: float
-            Ratio of samples to augment with RC (default: 0.5 for 50%).
-        shift_augment: bool
-            Whether to apply sequence shift augmentation. If True, adds shifted copies to dataset.
-        shift_augment_ratio: float
-            Ratio of samples to augment with shifts (default: 0.5 for 50%).
+            Whether to apply reverse complement augmentation. If True, adds RC copies for all samples.
         max_seq_shift: int
-            The maximum shift of the input DNA sequence (in bp), used for shift augmentation.
+            The maximum shift of the input DNA sequence (in bp). If > 0, enables shift augmentation for all samples.
+        n_shifts_per_sample: int
+            Number of random shift versions to generate per sample (default: 1).
         seed: int
             The random seed for data augmentation.
     """
@@ -65,17 +63,16 @@ class ChromatinInteractionDataset(Dataset):
         # optional epigenomic data
         bigwig_files: Optional[Union[str, List[str]]] = None,
         bigwig_transforms: Optional[Union[str, List[str]]] = None,
-        bigwig_signal_max_clip: Optional[Union[float, List[float]]] = None,
         # crop
         target_crop_size: int = 0,
         target_normalization: str = "log2",
-        target_shape: str = "upper_tri",  # full or upper_tri, return the full matrix or the upper triangle of the matrix
+        target_shape: str = "upper_tri",  # 'matrix' or 'upper_tri', return the full matrix or the upper triangle vector
+        target_min_clip: Optional[float] = None,  # minimum value to clip target data
+        target_max_clip: Optional[float] = None,  # maximum value to clip target data
         # data augmentation for input DNA sequence
-        rc_augment: bool = False,  # reverse complement augmentation
-        rc_augment_ratio: float = 0.5,  # ratio of samples to augment with RC
-        shift_augment: bool = False,  # sequence shift augmentation
-        shift_augment_ratio: float = 0.5,  # ratio of samples to augment with shifts
-        max_seq_shift: int = 0,  # max shift of input DNA seq (in bp)
+        rc_augment: bool = False,  # reverse complement augmentation (applies to all samples)
+        max_seq_shift: int = 0,  # max shift of input DNA seq (in bp), if > 0, enables shift augmentation for all samples
+        n_shifts_per_sample: int = 1,  # number of random shift versions per sample
         seed: int = 0,  # random seed for data augmentation
     ):
         super().__init__()
@@ -86,15 +83,14 @@ class ChromatinInteractionDataset(Dataset):
         self.diagonal_offset = diagonal_offset
         self.genome = genome
         self.bigwig_files = bigwig_files
-        self.bigwig_signal_max_clip = bigwig_signal_max_clip
         self.target_crop_size = target_crop_size
         self.target_shape = target_shape
         self.target_normalization = target_normalization
+        self.target_min_clip = target_min_clip
+        self.target_max_clip = target_max_clip
         self.rc_augment = rc_augment
-        self.rc_augment_ratio = rc_augment_ratio
-        self.shift_augment = shift_augment
-        self.shift_augment_ratio = shift_augment_ratio
         self.max_seq_shift = max_seq_shift
+        self.n_shifts_per_sample = n_shifts_per_sample
         self.seed = seed
 
         # whether in prediction mode
@@ -119,22 +115,25 @@ class ChromatinInteractionDataset(Dataset):
                 self.cool.append(cooler.Cooler(cool_file))
                 self.resolution = int(self.cool[-1].info["bin-size"])
 
-        # transform functions, from str to numpy function
         # Convert bigwig transform strings to functions
         if bigwig_transforms is not None:
             if isinstance(bigwig_transforms, str):
                 bigwig_transforms = [bigwig_transforms]
 
+            transform_map = {
+                "log": lambda x: np.log(x + 1),
+                "sqrt": lambda x: np.sqrt(x),
+                "none": lambda x: x,
+                None: lambda x: x,
+            }
+
             self.bigwig_transforms = []
             for transform in bigwig_transforms:
-                if transform == "log":
-                    self.bigwig_transforms.append(lambda x: np.log(x + 1))
-                elif transform == "sqrt":
-                    self.bigwig_transforms.append(lambda x: np.sqrt(x))
-                elif transform == "none" or transform is None:
-                    self.bigwig_transforms.append(lambda x: x)
-                else:
-                    raise ValueError(f"Unknown transform: {transform}")
+                if transform not in transform_map:
+                    raise ValueError(
+                        f"Unknown transform: {transform}. Options: 'log', 'sqrt', 'none'"
+                    )
+                self.bigwig_transforms.append(transform_map[transform])
         else:
             self.bigwig_transforms = None
 
@@ -144,15 +143,12 @@ class ChromatinInteractionDataset(Dataset):
     def _build_augmentation_index(self):
         """
         Build index mapping for data augmentation.
-        Creates augmented samples by applying RC and/or shift transformations.
-        RC and shift can be applied independently or in combination.
-        Validates shifted coordinates to ensure they are within chromosome boundaries.
+        Augmentation strategy:
+        1. First, add RC versions for all samples (if enabled)
+        2. Then, add shift versions for all current samples (original + RC if applicable)
 
-        Augmentation combinations:
-        1. Original: no RC, no shift
-        2. RC only: RC, no shift
-        3. Shift only: no RC, with shift
-        4. RC + Shift: both RC and shift
+        This creates a hierarchical augmentation where shift is applied to both
+        original and RC versions.
         """
         n_original = len(self.intervals)
         rng = np.random.RandomState(self.seed)
@@ -160,111 +156,104 @@ class ChromatinInteractionDataset(Dataset):
         # Collect all augmentation samples
         augmentation_records = []
 
-        # Add all original samples (no augmentation)
+        # Helper function to create augmentation record
+        def add_record(data_idx: int, apply_rc: bool, seq_shift: int, aug_type: str):
+            interval = self.intervals.iloc[data_idx]
+            return {
+                "data_idx": data_idx,
+                "apply_rc": apply_rc,
+                "seq_shift": seq_shift,
+                "chrom": interval.chrom,
+                "orig_start": interval.start,
+                "orig_end": interval.end,
+                "aug_type": aug_type,
+            }
+
+        # Step 1: Add all original samples (no augmentation)
         for i in range(n_original):
-            interval = self.intervals.iloc[i]
-            augmentation_records.append(
-                {
-                    "data_idx": i,
-                    "apply_rc": False,
-                    "seq_shift": 0,
-                    "chrom": interval.chrom,
-                    "orig_start": interval.start,
-                    "orig_end": interval.end,
-                    "aug_type": "original",
-                }
-            )
+            augmentation_records.append(add_record(i, False, 0, "original"))
 
-        # Determine which samples get which augmentations
-        # Use separate random selections for RC and shift to allow combinations
-        rc_selected = set()
-        if self.rc_augment and self.rc_augment_ratio > 0:
-            n_rc = int(n_original * self.rc_augment_ratio)
-            rc_selected = set(rng.choice(n_original, size=n_rc, replace=False))
+        # Step 2: Add RC versions for all samples (if enabled)
+        if self.rc_augment:
+            for i in range(n_original):
+                augmentation_records.append(add_record(i, True, 0, "rc"))
 
-        shift_selected = set()
-        if (
-            self.shift_augment
-            and self.shift_augment_ratio > 0
-            and self.max_seq_shift > 0
-        ):
-            n_shift = int(n_original * self.shift_augment_ratio)
-            shift_selected = set(rng.choice(n_original, size=n_shift, replace=False))
+        # Step 3: Add shift versions for all current samples (original + RC)
+        # This applies shift to both original and RC versions
+        shift_enabled = self.max_seq_shift > 0 and self.n_shifts_per_sample > 0
+        if shift_enabled:
+            # Build base samples to shift: original + RC (if enabled)
+            base_samples = [
+                {"data_idx": i, "apply_rc": False} for i in range(n_original)
+            ]
+            if self.rc_augment:
+                base_samples.extend(
+                    [{"data_idx": i, "apply_rc": True} for i in range(n_original)]
+                )
 
-        # Generate shift candidates (both RC+shift and shift-only)
-        shift_candidates = []
-        for i in shift_selected:
-            # Generate non-zero shift
-            shift = 0
-            while shift == 0:
-                shift = rng.randint(-self.max_seq_shift, self.max_seq_shift + 1)
+            # Generate shift candidates for all base samples
+            shift_candidates = []
+            for base_sample in base_samples:
+                data_idx = base_sample["data_idx"]
+                apply_rc = base_sample["apply_rc"]
 
-            interval = self.intervals.iloc[i]
-            chrom = interval.chrom
-            start = interval.start
-            end = interval.end
+                interval = self.intervals.iloc[data_idx]
+                chrom = interval.chrom
+                start = interval.start
+                end = interval.end
 
-            seq_start = start + shift
-            seq_end = end + shift
+                # Generate n_shifts_per_sample random shifts
+                for _ in range(self.n_shifts_per_sample):
+                    # Generate non-zero shift
+                    shift = 0
+                    while shift == 0:
+                        shift = rng.randint(-self.max_seq_shift, self.max_seq_shift + 1)
 
-            # Determine if this sample also gets RC
-            apply_rc = i in rc_selected
+                    seq_start = start + shift
+                    seq_end = end + shift
 
-            shift_candidates.append(
-                {
-                    "data_idx": i,
-                    "apply_rc": apply_rc,
-                    "shift": shift,
-                    "chrom": chrom,
-                    "orig_start": start,
-                    "orig_end": end,
-                    "seq_start": seq_start,
-                    "seq_end": seq_end,
-                }
-            )
-
-        # Batch validate all shifted coordinates
-        if len(shift_candidates) > 0:
-            df_test = pd.DataFrame(
-                [
-                    {"chrom": c["chrom"], "start": c["seq_start"], "end": c["seq_end"]}
-                    for c in shift_candidates
-                ]
-            )
-            df_filtered = grelu.data.preprocess.filter_chrom_ends(df_test, self.genome)
-
-            # Only add samples that passed validation
-            valid_indices = set(df_filtered.index)
-            for idx, candidate in enumerate(shift_candidates):
-                if idx in valid_indices:
-                    aug_type = "rc+shift" if candidate["apply_rc"] else "shift"
-                    augmentation_records.append(
+                    shift_candidates.append(
                         {
-                            "data_idx": candidate["data_idx"],
-                            "apply_rc": candidate["apply_rc"],
-                            "seq_shift": candidate["shift"],
-                            "chrom": candidate["chrom"],
-                            "orig_start": candidate["orig_start"],
-                            "orig_end": candidate["orig_end"],
-                            "aug_type": aug_type,
+                            "data_idx": data_idx,
+                            "apply_rc": apply_rc,
+                            "shift": shift,
+                            "chrom": chrom,
+                            "orig_start": start,
+                            "orig_end": end,
+                            "seq_start": seq_start,
+                            "seq_end": seq_end,
                         }
                     )
 
-        # Add RC-only samples (samples in rc_selected but not in shift_selected)
-        rc_only = rc_selected - shift_selected
-        for i in rc_only:
-            interval = self.intervals.iloc[i]
-            augmentation_records.append(
-                {
-                    "data_idx": i,
-                    "apply_rc": True,
-                    "seq_shift": 0,
-                    "chrom": interval.chrom,
-                    "orig_start": interval.start,
-                    "orig_end": interval.end,
-                    "aug_type": "rc",
-                }
-            )
+            # Batch validate all shifted coordinates
+            if shift_candidates:
+                df_test = pd.DataFrame(
+                    [
+                        {
+                            "chrom": c["chrom"],
+                            "start": c["seq_start"],
+                            "end": c["seq_end"],
+                        }
+                        for c in shift_candidates
+                    ]
+                )
+                df_filtered = grelu.data.preprocess.filter_chrom_ends(
+                    df_test, self.genome
+                )
+
+                # Only add samples that passed validation
+                valid_indices = set(df_filtered.index)
+                for idx, candidate in enumerate(shift_candidates):
+                    if idx in valid_indices:
+                        aug_type = "rc+shift" if candidate["apply_rc"] else "shift"
+                        augmentation_records.append(
+                            add_record(
+                                candidate["data_idx"],
+                                candidate["apply_rc"],
+                                candidate["shift"],
+                                aug_type,
+                            )
+                        )
 
         # Create DataFrame from records
         self.augmentation_map = pd.DataFrame(augmentation_records)
@@ -276,6 +265,8 @@ class ChromatinInteractionDataset(Dataset):
         print(f"  Augmentation breakdown:")
         for aug_type, count in self.augmentation_map["aug_type"].value_counts().items():
             print(f"    {aug_type}: {count}")
+        if self.max_seq_shift > 0 and self.n_shifts_per_sample > 0:
+            print(f"  Shifts per sample: {self.n_shifts_per_sample}")
         print()
 
     def _reverse_complement_target(self, target):
@@ -427,6 +418,12 @@ class ChromatinInteractionDataset(Dataset):
         # Apply reverse complement to target if needed
         if apply_rc:
             label = self._reverse_complement_target(label)
+
+        # Target clipping
+        if self.target_max_clip is not None:
+            label = torch.clamp(label, max=self.target_max_clip)
+        if self.target_min_clip is not None:
+            label = torch.clamp(label, min=self.target_min_clip)
 
         if self.prediction_mode:
             return seq
