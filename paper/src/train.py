@@ -147,10 +147,28 @@ def init_args() -> argparse.Namespace:
         help="learning rate",
     )
     parser.add_argument(
+        "--weight_decay",
+        type=float,
+        default=0.01,
+        help="weight decay (L2 regularization)",
+    )
+    parser.add_argument(
+        "--gradient_clip_val",
+        type=float,
+        default=None,
+        help="gradient clipping value",
+    )
+    parser.add_argument(
         "--max_epochs",
         type=int,
         default=200,
         help="maximum number of epochs",
+    )
+    parser.add_argument(
+        "--patience",
+        type=int,
+        default=15,
+        help="early stopping patience",
     )
     parser.add_argument(
         "--debug",
@@ -170,6 +188,12 @@ def init_args() -> argparse.Namespace:
         default="matrix",
         help="shape of the target output, either upper_tri 1D vector or square matrix",
         choices=["upper_tri", "matrix"],
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=42,
+        help="random seed for dataset shuffling and augmentations",
     )
     return parser.parse_args()
 
@@ -196,9 +220,9 @@ def init_dataset(args: argparse.Namespace) -> tuple:
     # for debugging
     if args.debug:
         print("Debug mode: using a small subset of the data")
-        train = train.sample(frac=0.5, random_state=42)
-        val = val.sample(frac=0.5, random_state=42)
-        test = test.sample(frac=0.2, random_state=42)
+        train = train.sample(frac=0.5, random_state=args.seed)
+        val = val.sample(frac=0.5, random_state=args.seed)
+        test = test.sample(frac=0.2, random_state=args.seed)
 
     train_ds = epifold.data.dataset.ChromatinInteractionDataset(
         intervals=train,
@@ -212,9 +236,11 @@ def init_dataset(args: argparse.Namespace) -> tuple:
         bigwig_signal_max_clip=None,
         target_crop_size=args.target_crop_size,
         rc=args.rc,
+        rc_augment_ratio=1,
         max_seq_shift=args.max_seq_shift,
         target_normalization=args.target_normalization,
         target_shape=args.target_shape,
+        seed=args.seed,
     )
 
     test_ds = epifold.data.dataset.ChromatinInteractionDataset(
@@ -326,6 +352,8 @@ def main():
     if args.model_params:
         with open(args.model_params, "r") as f:
             user_model_params = yaml.safe_load(f)
+        # copy the model params file to the output directory
+        os.system(f"cp {args.model_params} {args.output_dir}/model_params.yaml")
     else:
         user_model_params = {}
 
@@ -379,17 +407,19 @@ def main():
         "devices": devices,
         "num_workers": 16,
         "learning_rate": args.learning_rate,
+        "weight_decay": args.weight_decay,
+        "gradient_clip_val": args.gradient_clip_val,
         "max_epochs": args.max_epochs,
         "output_dir": args.output_dir,
         "checkpoint": True,
         "early_stopping": True,
-        "patience": 15,
+        "patience": args.patience,
     }
 
     scheduler_params = {
         "warmup_epochs": 5,
         "T_max": args.max_epochs,
-        "eta_min": 0,
+        "eta_min": 1e-6,
     }
 
     # create the model
@@ -438,10 +468,10 @@ def main():
         np.save(os.path.join(args.output_dir, "preds.npy"), preds)
 
         # get the test output
-        # y = torch.stack([x[1] for x in test_ds]).detach().cpu().numpy()
+        y = torch.stack([x[1] for x in test_ds]).detach().cpu().numpy()
         # MSE Loss
-        # test_loss = np.mean((preds - y) ** 2)
-        # logger.info("Test loss: %s", test_loss)
+        test_loss = np.mean((preds - y) ** 2)
+        logger.info("Test loss: %s", test_loss)
 
         # save dataset for future use
         train.to_csv(

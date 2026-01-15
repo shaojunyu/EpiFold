@@ -1,20 +1,14 @@
 import grelu
+import grelu.data.preprocess
+import grelu.sequence.format
+import grelu.sequence.utils
+import grelu.io.bigwig
 import torch
 import cooler
-import grelu.sequence.format
-import grelu.io.bigwig
 import pandas as pd
 import numpy as np
 from torch.utils.data import Dataset
 from typing import List, Union, Optional, Tuple
-
-from .augment import get_multipliers, split_idx
-from cooltools.lib.numutils import (
-    observed_over_expected,
-    adaptive_coarsegrain,
-    set_diag,
-    interp_nan,
-)
 
 
 class ChromatinInteractionDataset(Dataset):
@@ -45,11 +39,17 @@ class ChromatinInteractionDataset(Dataset):
         target_crop_size: int
             The size to crop the chromatin interaction matrix, 0 means no cropping.
         target_normalization: str
-            The normalization method for the Hi-C data, can be 'log2' or 'ove' (observed over expected).
-        rc: bool
-            Whether to apply reverse complement augmentation to the input DNA sequence.
+            The normalization method for the Hi-C data, currently only supports 'log2'.
+        rc_augment: bool
+            Whether to apply reverse complement augmentation. If True, adds RC copies to dataset.
+        rc_augment_ratio: float
+            Ratio of samples to augment with RC (default: 0.5 for 50%).
+        shift_augment: bool
+            Whether to apply sequence shift augmentation. If True, adds shifted copies to dataset.
+        shift_augment_ratio: float
+            Ratio of samples to augment with shifts (default: 0.5 for 50%).
         max_seq_shift: int
-            The maximum shift of the input DNA sequence, used for data augmentation.
+            The maximum shift of the input DNA sequence (in bp), used for shift augmentation.
         seed: int
             The random seed for data augmentation.
     """
@@ -68,11 +68,14 @@ class ChromatinInteractionDataset(Dataset):
         bigwig_signal_max_clip: Optional[Union[float, List[float]]] = None,
         # crop
         target_crop_size: int = 0,
-        target_normalization: str = "log2",  # log2 or ove (observed over expected)
+        target_normalization: str = "log2",
         target_shape: str = "upper_tri",  # full or upper_tri, return the full matrix or the upper triangle of the matrix
         # data augmentation for input DNA sequence
-        rc: bool = False,  # reverse complement
-        max_seq_shift: int = 0,  # max shift of input DNA seq
+        rc_augment: bool = False,  # reverse complement augmentation
+        rc_augment_ratio: float = 0.5,  # ratio of samples to augment with RC
+        shift_augment: bool = False,  # sequence shift augmentation
+        shift_augment_ratio: float = 0.5,  # ratio of samples to augment with shifts
+        max_seq_shift: int = 0,  # max shift of input DNA seq (in bp)
         seed: int = 0,  # random seed for data augmentation
     ):
         super().__init__()
@@ -87,7 +90,10 @@ class ChromatinInteractionDataset(Dataset):
         self.target_crop_size = target_crop_size
         self.target_shape = target_shape
         self.target_normalization = target_normalization
-        self.rc = rc
+        self.rc_augment = rc_augment
+        self.rc_augment_ratio = rc_augment_ratio
+        self.shift_augment = shift_augment
+        self.shift_augment_ratio = shift_augment_ratio
         self.max_seq_shift = max_seq_shift
         self.seed = seed
 
@@ -132,186 +138,300 @@ class ChromatinInteractionDataset(Dataset):
         else:
             self.bigwig_transforms = None
 
-        self.augment(rc, max_seq_shift, seed)
+        # Build augmentation index mapping
+        self._build_augmentation_index()
+
+    def _build_augmentation_index(self):
+        """
+        Build index mapping for data augmentation.
+        Creates augmented samples by applying RC and/or shift transformations.
+        RC and shift can be applied independently or in combination.
+        Validates shifted coordinates to ensure they are within chromosome boundaries.
+
+        Augmentation combinations:
+        1. Original: no RC, no shift
+        2. RC only: RC, no shift
+        3. Shift only: no RC, with shift
+        4. RC + Shift: both RC and shift
+        """
+        n_original = len(self.intervals)
+        rng = np.random.RandomState(self.seed)
+
+        # Collect all augmentation samples
+        augmentation_records = []
+
+        # Add all original samples (no augmentation)
+        for i in range(n_original):
+            interval = self.intervals.iloc[i]
+            augmentation_records.append(
+                {
+                    "data_idx": i,
+                    "apply_rc": False,
+                    "seq_shift": 0,
+                    "chrom": interval.chrom,
+                    "orig_start": interval.start,
+                    "orig_end": interval.end,
+                    "aug_type": "original",
+                }
+            )
+
+        # Determine which samples get which augmentations
+        # Use separate random selections for RC and shift to allow combinations
+        rc_selected = set()
+        if self.rc_augment and self.rc_augment_ratio > 0:
+            n_rc = int(n_original * self.rc_augment_ratio)
+            rc_selected = set(rng.choice(n_original, size=n_rc, replace=False))
+
+        shift_selected = set()
+        if (
+            self.shift_augment
+            and self.shift_augment_ratio > 0
+            and self.max_seq_shift > 0
+        ):
+            n_shift = int(n_original * self.shift_augment_ratio)
+            shift_selected = set(rng.choice(n_original, size=n_shift, replace=False))
+
+        # Generate shift candidates (both RC+shift and shift-only)
+        shift_candidates = []
+        for i in shift_selected:
+            # Generate non-zero shift
+            shift = 0
+            while shift == 0:
+                shift = rng.randint(-self.max_seq_shift, self.max_seq_shift + 1)
+
+            interval = self.intervals.iloc[i]
+            chrom = interval.chrom
+            start = interval.start
+            end = interval.end
+
+            seq_start = start + shift
+            seq_end = end + shift
+
+            # Determine if this sample also gets RC
+            apply_rc = i in rc_selected
+
+            shift_candidates.append(
+                {
+                    "data_idx": i,
+                    "apply_rc": apply_rc,
+                    "shift": shift,
+                    "chrom": chrom,
+                    "orig_start": start,
+                    "orig_end": end,
+                    "seq_start": seq_start,
+                    "seq_end": seq_end,
+                }
+            )
+
+        # Batch validate all shifted coordinates
+        if len(shift_candidates) > 0:
+            df_test = pd.DataFrame(
+                [
+                    {"chrom": c["chrom"], "start": c["seq_start"], "end": c["seq_end"]}
+                    for c in shift_candidates
+                ]
+            )
+            df_filtered = grelu.data.preprocess.filter_chrom_ends(df_test, self.genome)
+
+            # Only add samples that passed validation
+            valid_indices = set(df_filtered.index)
+            for idx, candidate in enumerate(shift_candidates):
+                if idx in valid_indices:
+                    aug_type = "rc+shift" if candidate["apply_rc"] else "shift"
+                    augmentation_records.append(
+                        {
+                            "data_idx": candidate["data_idx"],
+                            "apply_rc": candidate["apply_rc"],
+                            "seq_shift": candidate["shift"],
+                            "chrom": candidate["chrom"],
+                            "orig_start": candidate["orig_start"],
+                            "orig_end": candidate["orig_end"],
+                            "aug_type": aug_type,
+                        }
+                    )
+
+        # Add RC-only samples (samples in rc_selected but not in shift_selected)
+        rc_only = rc_selected - shift_selected
+        for i in rc_only:
+            interval = self.intervals.iloc[i]
+            augmentation_records.append(
+                {
+                    "data_idx": i,
+                    "apply_rc": True,
+                    "seq_shift": 0,
+                    "chrom": interval.chrom,
+                    "orig_start": interval.start,
+                    "orig_end": interval.end,
+                    "aug_type": "rc",
+                }
+            )
+
+        # Create DataFrame from records
+        self.augmentation_map = pd.DataFrame(augmentation_records)
+
+        # Print augmentation summary
+        print(f"\nAugmentation Summary:")
+        print(f"  Original samples: {len(self.intervals)}")
+        print(f"  Total augmented samples: {len(self.augmentation_map)}")
+        print(f"  Augmentation breakdown:")
+        for aug_type, count in self.augmentation_map["aug_type"].value_counts().items():
+            print(f"    {aug_type}: {count}")
+        print()
+
+    def _reverse_complement_target(self, target):
+        """
+        Apply reverse complement to chromatin interaction target.
+        Handles both full matrix and upper triangle vector formats.
+
+        Args:
+            target: tensor of shape [n_tasks, N, N] (full matrix) or [n_tasks, vec_len] (upper triangle)
+        """
+        # Determine if target is full matrix or upper triangle vector
+        if target.dim() == 3:
+            # Full matrix format: [n_tasks, N, N]
+            # Simply flip both spatial dimensions
+            return torch.flip(target, dims=[1, 2])
+
+        elif target.dim() == 2:
+            # Upper triangle vector format: [n_tasks, vec_len]
+            # Need to reconstruct matrix, flip, and extract upper triangle
+            return self._reverse_complement_triu(target)
+
+        elif target.dim() == 1:
+            # Single task upper triangle vector: [vec_len]
+            # Add task dimension, process, then remove
+            return self._reverse_complement_triu(target.unsqueeze(0)).squeeze(0)
+
+        else:
+            raise ValueError(f"Unexpected target dimensions: {target.shape}")
+
+    def _reverse_complement_triu(self, triu_vector):
+        """
+        Apply reverse complement to an upper triangle vector.
+        Steps:
+        1. Convert upper triangle vector to full symmetric matrix
+        2. Flip the matrix both vertically and horizontally (RC)
+        3. Extract upper triangle back to vector
+
+        Args:
+            triu_vector: tensor of shape [n_tasks, vec_len]
+        """
+        n_tasks, vec_len = triu_vector.shape
+
+        # Infer matrix size from vector length
+        n = int(np.sqrt(2 * vec_len + 0.25) - 0.5) + self.diagonal_offset
+
+        # Create empty matrices for all tasks at once [n_tasks, n, n]
+        mats = torch.zeros(n_tasks, n, n, dtype=triu_vector.dtype)
+
+        # Fill upper triangles for all tasks
+        triu_indices = torch.triu_indices(n, n, offset=self.diagonal_offset)
+        mats[:, triu_indices[0], triu_indices[1]] = triu_vector
+
+        # Make symmetric by copying upper to lower (transpose last 2 dims)
+        mats = mats + mats.transpose(1, 2)
+
+        # Reverse complement: flip spatial dimensions for all tasks
+        mats_rc = torch.flip(mats, dims=[1, 2])
+
+        # Extract upper triangles back for all tasks
+        output = mats_rc[:, triu_indices[0], triu_indices[1]]
+
+        return output
 
     def fetch_region(self, region: str) -> np.ndarray:
         """Fetch chromatin contact data at a region"""
-        if self.target_normalization == "log2":
-            dat = [
-                np.log2(clr.matrix(balance=self.balance).fetch(region) + 1)
-                for clr in self.cool
-            ]
-            if self.target_crop_size > 0:
-                dat = [
-                    d[
-                        self.target_crop_size : -self.target_crop_size,
-                        self.target_crop_size : -self.target_crop_size,
-                    ]
-                    for d in dat
-                ]
-            if self.target_shape == "upper_tri":
-                # return only the upper triangle of the matrix to a 1D vector
-                dat = [
-                    d[np.triu_indices(d.shape[0], k=self.diagonal_offset)] for d in dat
-                ]
-            dat = np.stack(dat)
-
-        elif self.target_normalization == "ove":
-            dat = []
-            for clr in self.cool:
-                mat = clr.matrix(balance=True).fetch(region)
-
-                mat_nan = np.isnan(mat)
-                # clip the diagonal values to the median of the diagonal
-                clipval = np.nanmedian(np.diag(mat, self.diagonal_offset))
-                for i in range(-self.diagonal_offset + 1, self.diagonal_offset):
-                    set_diag(mat, clipval, i)
-                mat[mat_nan] = np.nan
-
-                smoothed = adaptive_coarsegrain(
-                    mat,
-                    clr.matrix(balance=False).fetch(region),
-                    cutoff=2,
-                    max_levels=8,
-                )
-
-                ove = observed_over_expected(smoothed, ~np.isnan(smoothed))[0]
-
-                clip = 2
-                ove = np.log(ove)
-                ove = np.clip(ove, -clip, clip)
-                ove = interp_nan(ove)
-                for i in range(-self.diagonal_offset + 1, self.diagonal_offset):
-                    set_diag(ove, 0, i)
-
-                # crop transformer output
-                if self.target_crop_size > 0:
-                    ove = ove[
-                        self.target_crop_size : -self.target_crop_size,
-                        self.target_crop_size : -self.target_crop_size,
-                    ]
-                if self.target_shape == "upper_tri":
-                    # return only the upper triangle of the matrix to a 1D vector
-                    ove = ove[np.triu_indices(ove.shape[0], k=self.diagonal_offset)]
-
-                dat.append(ove)
-            dat = np.stack(dat)
-            # mat = self.cool.matrix(balance=True).fetch(region)
-
-            # # clip the diagonal values to the median of the diagonal
-            # clipval = np.nanmedian(np.diag(mat, self.ignore_n_diags))
-            # for i in range(-self.ignore_n_diags + 1, self.ignore_n_diags):
-            #     set_diag(mat, clipval, i)
-            # mat = np.clip(mat, 0, clipval)
-
-            # smoothed = adaptive_coarsegrain(
-            #     mat,
-            #     self.cool.matrix(balance=False).fetch(region),
-            #     cutoff=2,
-            #     max_levels=8,
-            # )
-            # ove = observed_over_expected(smoothed, ~np.isnan(smoothed))[0]
-            # ove = np.log(ove)
-            # clip = 2
-            # ove = np.clip(ove, -clip, clip)
-            # ove = interp_nan(ove)
-            # for i in range(-self.ignore_n_diags + 1, self.ignore_n_diags):
-            #     set_diag(ove, 0, i)
-            # return ove
-        else:
+        if self.target_normalization != "log2":
             raise ValueError(
-                f"Unknown target normalization: {self.target_normalization}"
+                f"Unknown target normalization: {self.target_normalization}. Only 'log2' is supported."
             )
+
+        dat = [
+            np.log2(clr.matrix(balance=self.balance).fetch(region) + 1)
+            for clr in self.cool
+        ]
+        if self.target_crop_size > 0:
+            dat = [
+                d[
+                    self.target_crop_size : -self.target_crop_size,
+                    self.target_crop_size : -self.target_crop_size,
+                ]
+                for d in dat
+            ]
+        if self.target_shape == "upper_tri":
+            # return only the upper triangle of the matrix to a 1D vector
+            dat = [d[np.triu_indices(d.shape[0], k=self.diagonal_offset)] for d in dat]
+        dat = np.stack(dat)
 
         return dat
 
     def __len__(self):
-        return len(self.intervals)
-
-    def augment(self, rc: bool, max_seq_shift: int, seed: int):
-        """generate augmentation config"""
-        multipliers = get_multipliers(rc, max_seq_shift)
-        # set seed
-        np.random.seed(seed)
-        augmentation = []
-        for i in range(len(self.intervals)):
-            chrom, start, end = self.intervals.iloc[i].values[0:3]
-            # 随机选择一个multiplier
-            aug_idx = np.random.randint(np.prod(multipliers))
-            aug_config = split_idx(aug_idx, multipliers)
-            # aug_config is a list of 2 int, [rc, seq_shift]
-            rc, seq_shift = aug_config
-            # 将范围从[0, max_seq_shift]转换为[-max_shift, max_shift]
-            seq_shift = seq_shift - max_seq_shift
-
-            new_start = start + seq_shift
-            new_end = end + seq_shift
-            # df = pd.DataFrame({"chrom": [chrom], "start": [new_start], "end": [new_end]})
-            # df = grelu.data.preprocess.filter_chrom_ends(df, self.genome)
-            # if len(df) == 0:
-            #     new_start = start
-            #     new_end = end
-            if new_start < 0:
-                new_start = start
-                new_end = end
-            augmentation.append([rc, seq_shift, new_start, new_end])
-
-        self.augmentation = pd.DataFrame(
-            augmentation, columns=["rc", "seq_shift", "new_start", "new_end"]
-        )
+        return len(self.augmentation_map)
 
     def __getitem__(self, idx):
-        # seq is a pandas DataFrame with columns: chrom, start, end
-        # only one row
-        interval = self.intervals.iloc[[idx]]
-        chrom = interval.chrom.values[0]
-        start = interval.start.values[0]
-        end = interval.end.values[0]
-        region = "{}:{}-{}".format(chrom, start, end)
+        # Get augmentation info for this sample from DataFrame
+        aug_info = self.augmentation_map.iloc[idx]
+        data_idx = aug_info["data_idx"]
+        apply_rc = aug_info["apply_rc"]
+        seq_shift = aug_info["seq_shift"]
 
-        # augmentation config
-        aug = self.augmentation.iloc[idx]
-        rc = aug.rc
-        new_start = aug.new_start
-        new_end = aug.new_end
+        # Get original interval
+        interval = self.intervals.iloc[data_idx]
+        chrom = interval.chrom
+        start = interval.start
+        end = interval.end
 
-        # print(region, rc)
+        # Apply shift to sequence coordinates (already validated during augmentation index building)
+        seq_start = start + seq_shift
+        seq_end = end + seq_shift
+
+        # Get sequence with shifted coordinates
         seq = grelu.sequence.format.convert_input_type(
-            pd.DataFrame({"chrom": [chrom], "start": [new_start], "end": [new_end]}),
+            pd.DataFrame({"chrom": [chrom], "start": [seq_start], "end": [seq_end]}),
             "indices",
             genome=self.genome,
         )
-        # apply reverse complement
-        if rc:
+
+        # Apply reverse complement to sequence if needed
+        if apply_rc:
             seq = grelu.sequence.utils.reverse_complement(seq, input_type="indices")
 
         # One-hot encode
         seq = grelu.sequence.format.indices_to_one_hot(seq)[0]
 
-        # label uses old regions
-        label = self.fetch_region(region)
-
+        # Add bigwig signal if provided (use same shifted coordinates as sequence)
         if self.bigwig_files is not None:
+            shifted_interval = pd.DataFrame(
+                {"chrom": [chrom], "start": [seq_start], "end": [seq_end]}
+            )
             bw_signal = grelu.io.bigwig.read_bigwig(
-                interval, self.bigwig_files, aggfunc=None
+                shifted_interval, self.bigwig_files, aggfunc=None
             )[0]
-            # apply transform
+            # Apply transforms
             if self.bigwig_transforms is not None:
                 for i, transform in enumerate(self.bigwig_transforms):
                     bw_signal[i] = transform(bw_signal[i])
-            # bw_signal is a numpy array of shape (n_bigwig, seq_length)
-            # TODO: bigwig_signal clip & normalization
-            # if self.bigwig_signal_max_clip is not None:
-            #     bw_signal = np.clip(
-            #         bw_signal, a_min=None, a_max=self.bigwig_signal_max_clip
-            #     )
             bw_signal = torch.tensor(bw_signal, dtype=torch.float32)
+
+            # Apply reverse complement to bigwig signal if needed
+            if apply_rc:
+                bw_signal = torch.flip(bw_signal, dims=[1])
+
             seq = torch.cat([seq, bw_signal], dim=0)
+
+        # Fetch target using original (non-shifted) region
+        region = "{}:{}-{}".format(chrom, start, end)
+        label = self.fetch_region(region)
+        label = torch.tensor(label, dtype=torch.float32)
+
+        # Apply reverse complement to target if needed
+        if apply_rc:
+            label = self._reverse_complement_target(label)
 
         if self.prediction_mode:
             return seq
 
-        return seq, torch.tensor(label, dtype=torch.float32)
+        return seq, label
 
 
 class AkitaDataset(Dataset):
