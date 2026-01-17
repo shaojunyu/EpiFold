@@ -213,6 +213,12 @@ def init_args() -> argparse.Namespace:
         default=42,
         help="random seed for dataset shuffling and augmentations",
     )
+    parser.add_argument(
+        "--starting_ckpt",
+        type=str,
+        default=None,
+        help="path to a starting checkpoint to resume training from",
+    )
     return parser.parse_args()
 
 
@@ -334,7 +340,7 @@ def main():
         test_chroms,
     ) = init_dataset(args=args)
     logger.info(
-        f"Train size: {len(train)}, Val size: {len(val)}, Test size: {len(test)}"
+        f"Train size: {len(train_ds)}, Val size: {len(val_ds)}, Test size: {len(test_ds)}"
     )
 
     # get the devices
@@ -466,6 +472,13 @@ def main():
     logger.info(
         f"Embedding length for each chunk before projection: {lighting_model.model.encoder_output_seq_len}"
     )
+    # load from checkpoint if provided
+    if args.starting_ckpt is not None:
+        logger.info(f"Loading model from checkpoint: {args.starting_ckpt}")
+        lighting_model = epifold.lighting.EpiFoldLightning.load_from_checkpoint(
+            args.starting_ckpt,
+        )
+        logger.info("Loaded model from checkpoint")
 
     # train the model
     logger.info("Starting training")
