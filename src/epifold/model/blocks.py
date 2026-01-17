@@ -2,7 +2,7 @@ import grelu.model
 import grelu.model.blocks
 import torch
 from torch import nn, Tensor
-from typing import Union
+from typing import Optional, Union
 import grelu
 from grelu.model.layers import Activation, Dropout
 from .layers import Symmetric2d
@@ -20,7 +20,7 @@ class Conv1dTower(grelu.model.blocks.ConvTower):
     def __init__(
         self,
         in_channels: int = 4,
-        input_seq_len: int = None,
+        input_seq_len: Optional[int] = None,
         padding: Union[int, str] = "same",
         **kwargs,
     ):
