@@ -257,6 +257,8 @@ class ChromatinInteractionDataset(Dataset):
 
         # Create DataFrame from records
         self.augmentation_map = pd.DataFrame(augmentation_records)
+        # de-duplicate augmentation map
+        self.augmentation_map = self.augmentation_map.drop_duplicates()
 
         # Print augmentation summary
         print(f"\nAugmentation Summary:")

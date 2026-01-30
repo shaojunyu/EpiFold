@@ -26,6 +26,7 @@ class EpiFoldLightning(pl.LightningModule):
             "devices": [0],
             "max_epochs": 20,
             "checkpoint": True,
+            "train_sampler_size": None,
         },
         scheduler_params: dict = {
             "scheduler": "cosine",
@@ -154,6 +155,7 @@ class EpiFoldLightning(pl.LightningModule):
         )
 
         # Trainer
+
         trainer = pl.Trainer(
             devices=self.train_params["devices"],
             # precision="bf16",
@@ -165,23 +167,38 @@ class EpiFoldLightning(pl.LightningModule):
             if "accumulate_grad_batches" in self.train_params
             else 1,
         )
-
-        train_loader = DataLoader(
-            train_dataset,
-            batch_size=self.train_params["batch_size"],
-            shuffle=True,
-            pin_memory=True,
-            num_workers=self.train_params["num_workers"],
-            # prefetch_factor=1,
-            # persistent_workers=True,
-        )
+        if self.train_params.get("train_sampler_size", None) is not None:
+            sampler = torch.utils.data.RandomSampler(
+                train_dataset,
+                replacement=False,
+                num_samples=self.train_params["train_sampler_size"],
+            )
+            train_loader = DataLoader(
+                train_dataset,
+                batch_size=self.train_params["batch_size"],
+                pin_memory=True,
+                num_workers=self.train_params["num_workers"],
+                sampler=sampler,
+                # prefetch_factor=1,
+                persistent_workers=True,
+            )
+        else:
+            train_loader = DataLoader(
+                train_dataset,
+                batch_size=self.train_params["batch_size"],
+                shuffle=True,
+                pin_memory=True,
+                num_workers=self.train_params["num_workers"],
+                # prefetch_factor=1,
+                persistent_workers=True,
+            )
         val_loader = DataLoader(
             val_dataset,
             batch_size=self.train_params["batch_size"],
             pin_memory=True,
             num_workers=self.train_params["num_workers"],
             # prefetch_factor=1,
-            # persistent_workers=True,
+            persistent_workers=True,
         )
         trainer.fit(
             model=self, train_dataloaders=train_loader, val_dataloaders=val_loader

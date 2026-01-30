@@ -305,6 +305,11 @@ def init_dataset(args: argparse.Namespace) -> tuple:
 def main():
     # init args
     args = init_args()
+
+    # Set seed for reproducibility BEFORE any model creation
+    # This is critical for DDP to ensure all ranks have the same model
+    pl.seed_everything(args.seed, workers=True)
+
     # make output directory
     os.makedirs(args.output_dir, exist_ok=True)
 
@@ -330,9 +335,9 @@ def main():
 
     # init datasets
     (
-        train,
-        val,
-        test,
+        train_df,
+        val_df,
+        test_df,
         train_ds,
         val_ds,
         test_ds,
@@ -360,9 +365,9 @@ def main():
         "resolution": train_ds.resolution,
         "diagonal_offset": args.diagonal_offset,
         "use_fold": args.use_fold,
-        "train_size": len(train),
-        "val_size": len(val),
-        "test_size": len(test),
+        "train_size": len(train_ds),
+        "val_size": len(val_ds),
+        "test_size": len(test_ds),
         "val_chroms": val_chroms,
         "test_chroms": test_chroms,
         "target_crop_size": args.target_crop_size,
@@ -372,6 +377,7 @@ def main():
         "augmentation": {
             "rc": args.rc,
             "max_seq_shift": args.max_seq_shift,
+            "n_shifts_per_sample": args.n_shifts_per_sample,
         },
     }
 
@@ -432,7 +438,7 @@ def main():
     train_params = {
         "batch_size": args.batch_size,
         "devices": devices,
-        "num_workers": 16,
+        "num_workers": 10,
         "learning_rate": args.learning_rate,
         "weight_decay": args.weight_decay,
         "gradient_clip_val": args.gradient_clip_val,
@@ -441,6 +447,7 @@ def main():
         "checkpoint": True,
         "early_stopping": True,
         "patience": args.patience,
+        # "train_sampler_size": len(train_df) if len(train_ds) > len(train_df) else None,
     }
 
     scheduler_params = {
@@ -472,6 +479,9 @@ def main():
     logger.info(
         f"Embedding length for each chunk before projection: {lighting_model.model.encoder_output_seq_len}"
     )
+    logger.info("Model summary:")
+    logger.info(pl.utilities.model_summary.ModelSummary(lighting_model))
+
     # load from checkpoint if provided
     if args.starting_ckpt is not None:
         logger.info(f"Loading model from checkpoint: {args.starting_ckpt}")
@@ -508,15 +518,15 @@ def main():
         logger.info("Test loss: %s", test_loss)
 
         # save dataset for future use
-        train.to_csv(
+        train_df.to_csv(
             os.path.join(args.output_dir, "train.csv.gz"),
             index=False,
             compression="gzip",
         )
-        val.to_csv(
+        val_df.to_csv(
             os.path.join(args.output_dir, "val.csv.gz"), index=False, compression="gzip"
         )
-        test.to_csv(
+        test_df.to_csv(
             os.path.join(args.output_dir, "test.csv.gz"),
             index=False,
             compression="gzip",
@@ -524,8 +534,6 @@ def main():
 
         # print model
         logger.info("Finished")
-        logger.info("Model summary:")
-        logger.info(pl.utilities.model_summary.ModelSummary(lighting_model))
         logger.info(lighting_model)
 
         # from torchview import draw_graph
