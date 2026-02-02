@@ -31,6 +31,10 @@ def init_args() -> argparse.Namespace:
         """Convert a comma-separated string to a list of transforms."""
         return value.strip().replace(" ", "").split(",")
 
+    def list_of_str(value: str) -> list:
+        """Convert a comma-separated string to a list of strings."""
+        return [x.strip() for x in value.split(",") if x.strip()]
+
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--model_params",
@@ -137,7 +141,7 @@ def init_args() -> argparse.Namespace:
         type=str,
         default="log2",
         help="Normalization method for the target data. Options: 'log2' or 'ove' (observed over expected).",
-        choices=["log2", "ove"],
+        choices=["log2", "ove", "log_ove"],
     )
     # model training parameters
     parser.add_argument(
@@ -146,6 +150,17 @@ def init_args() -> argparse.Namespace:
         default="fold0",
         help="fold to use for training",
     )
+    parser.add_argument(
+        "--val_chroms",
+        type=list_of_str,
+        help="validation chromosomes",
+    )
+    parser.add_argument(
+        "--test_chroms",
+        type=list_of_str,
+        help="test chromosomes",
+    )
+
     parser.add_argument(
         "--batch_size",
         type=int,
@@ -225,6 +240,11 @@ def init_args() -> argparse.Namespace:
 def init_dataset(args: argparse.Namespace) -> tuple:
     val_chroms = five_fold_config(args.use_fold)["val_chroms"]
     test_chroms = five_fold_config(args.use_fold)["test_chroms"]
+
+    if args.val_chroms is not None and args.test_chroms is not None:
+        args.use_fold = None
+        val_chroms = args.val_chroms
+        test_chroms = args.test_chroms
 
     intervals = pd.read_csv(args.intervals_file)
     # check all the intervals are in the same length

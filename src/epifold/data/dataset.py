@@ -9,6 +9,11 @@ import pandas as pd
 import numpy as np
 from torch.utils.data import Dataset
 from typing import List, Union, Optional, Tuple
+from cooltools.lib.numutils import (
+    adaptive_coarsegrain,
+    observed_over_expected,
+    interp_nan,
+)
 
 
 class ChromatinInteractionDataset(Dataset):
@@ -37,7 +42,10 @@ class ChromatinInteractionDataset(Dataset):
         target_crop_size: int
             The size to crop the chromatin interaction matrix, 0 means no cropping.
         target_normalization: str
-            The normalization method for the Hi-C data, currently only supports 'log2'.
+            The normalization method for the Hi-C data. Options: 'log2', 'log_ove', 'ove'.
+            - 'log2': log2(balanced + 1)
+            - 'log_ove': log(O/E) using local observed/expected
+            - 'ove': O/E ratio using local observed/expected
         target_min_clip: float, optional
             Minimum value to clip the target data. If None, no clipping is applied.
         target_max_clip: float, optional
@@ -334,15 +342,43 @@ class ChromatinInteractionDataset(Dataset):
 
     def fetch_region(self, region: str) -> np.ndarray:
         """Fetch chromatin contact data at a region"""
-        if self.target_normalization != "log2":
-            raise ValueError(
-                f"Unknown target normalization: {self.target_normalization}. Only 'log2' is supported."
-            )
+        dat = []
 
-        dat = [
-            np.log2(clr.matrix(balance=self.balance).fetch(region) + 1)
-            for clr in self.cool
-        ]
+        for clr in self.cool:
+            if self.target_normalization == "log2":
+                # Standard log2 normalization
+                matrix = np.log2(clr.matrix(balance=self.balance).fetch(region) + 1)
+
+            elif self.target_normalization in ["ove", "log_ove"]:
+                # Local O/E normalization (Like Akita-style, Orca-style)
+                # balanced = clr.matrix(balance=True).fetch(region)
+                # raw = clr.matrix(balance=False).fetch(region)
+
+                # Apply adaptive coarse-graining
+                observed = adaptive_coarsegrain(
+                    clr.matrix(balance=True).fetch(region),
+                    clr.matrix(balance=False).fetch(region),
+                )
+
+                # Calculate local observed/expected
+                mask = ~np.isnan(observed)
+                oe = observed_over_expected(interp_nan(observed), mask)[0]
+
+                if self.target_normalization == "log_ove":
+                    # log(O/E)
+                    matrix = np.log(oe)
+                else:
+                    # Raw O/E ratio
+                    matrix = oe
+            else:
+                raise ValueError(
+                    f"Unknown target normalization: {self.target_normalization}. "
+                    f"Options: 'log2', 'ove', 'log_ove'"
+                )
+
+            dat.append(matrix)
+
+        # Apply cropping if specified
         if self.target_crop_size > 0:
             dat = [
                 d[
@@ -351,11 +387,13 @@ class ChromatinInteractionDataset(Dataset):
                 ]
                 for d in dat
             ]
+
+        # Convert to upper triangle if specified
         if self.target_shape == "upper_tri":
             # return only the upper triangle of the matrix to a 1D vector
             dat = [d[np.triu_indices(d.shape[0], k=self.diagonal_offset)] for d in dat]
-        dat = np.stack(dat)
 
+        dat = np.stack(dat)
         return dat
 
     def __len__(self):
