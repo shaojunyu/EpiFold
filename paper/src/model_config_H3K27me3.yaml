@@ -4,9 +4,9 @@ encoder_params:
     stem_kernel_size: 15
     stem_channels: 64
     channel_init: 64
-    kernel_size: 5
+    kernel_size: 3
     norm: True
-    pool_func: "attn"
+    pool_func: max
     pool_size: 2
     residual: True
 transformer_params:
@@ -19,11 +19,11 @@ transformer_params:
     attn_dropout: 0.05
     ff_dropout: 0.05
 decoder_params:
-    n_blocks: 7
+    n_blocks: 8
     stem_channels: 128
-    stem_kernel_size: 5
+    stem_kernel_size: 3
     channel_init: 64
-    kernel_size: 5
+    kernel_size: 3
     dilation_mult: 2
     norm: True
     residual: True
