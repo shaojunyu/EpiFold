@@ -71,7 +71,12 @@ def init_args() -> argparse.Namespace:
         default=8,
         help="number of parallel jobs, -1 means using all available cores",
     )
-
+    parser.add_argument(
+        "--min_intervals",
+        type=int,
+        default=0,
+        help="minimum number of intervals required to save output. If the count is lower, the script will exit without saving.",
+    )
     return parser.parse_args()
 
 
@@ -147,9 +152,8 @@ def generate_dataset(args: argparse.Namespace) -> dict:
 
     if args.only_autosomes:
         print("Only using autosomes")
-        intervals = intervals[
-            intervals["chrom"].isin(["chr" + str(i) for i in range(1, 23)])
-        ]
+        autosomes = [f"chr{i}" for i in range(1, 23)] + [str(i) for i in range(1, 23)]
+        intervals = intervals[intervals["chrom"].isin(autosomes)]
     print(f"Total intervals generated: {len(intervals)}")
     return {"intervals": intervals}
 
@@ -157,6 +161,10 @@ def generate_dataset(args: argparse.Namespace) -> dict:
 if __name__ == "__main__":
     args = init_args()
     result = generate_dataset(args)
+
+    if len(result["intervals"]) < args.min_intervals:
+        print(f"Warning: Only {len(result['intervals'])} intervals found, which is less than the minimum required ({args.min_intervals}). Skipping saving outputs.")
+        exit(0)
 
     output_dir = args.output_dir
     # create output directory

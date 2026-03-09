@@ -234,6 +234,18 @@ def init_args() -> argparse.Namespace:
         default=None,
         help="path to a starting checkpoint to resume training from",
     )
+    parser.add_argument(
+        "--cnv_file",
+        type=str,
+        default=None,
+        help="path to an ASCAT CNV .seg.txt file (adds 1 extra input channel for copy number)",
+    )
+    parser.add_argument(
+        "--cnv_log_transform",
+        action="store_true",
+        default=True,
+        help="apply log2(CN/2 + 1) transform to CNV values (default: True)",
+    )
     return parser.parse_args()
 
 
@@ -247,6 +259,12 @@ def init_dataset(args: argparse.Namespace) -> tuple:
         test_chroms = args.test_chroms
 
     intervals = pd.read_csv(args.intervals_file)
+    # Normalize chromosome names to have "chr" prefix
+    intervals["chrom"] = (
+        intervals["chrom"]
+        .astype(str)
+        .apply(lambda x: x if x.startswith("chr") else f"chr{x}")
+    )
     # check all the intervals are in the same length
     if not all(intervals["end"] - intervals["start"] == args.window_size):
         raise ValueError(
@@ -286,6 +304,8 @@ def init_dataset(args: argparse.Namespace) -> tuple:
         target_max_clip=args.target_max_clip,
         target_shape=args.target_shape,
         seed=args.seed,
+        cnv_file=args.cnv_file,
+        cnv_log_transform=args.cnv_log_transform,
     )
 
     test_ds = epifold.data.dataset.ChromatinInteractionDataset(
@@ -302,6 +322,8 @@ def init_dataset(args: argparse.Namespace) -> tuple:
         target_min_clip=args.target_min_clip,
         target_max_clip=args.target_max_clip,
         target_shape=args.target_shape,
+        cnv_file=args.cnv_file,
+        cnv_log_transform=args.cnv_log_transform,
     )
 
     val_ds = epifold.data.dataset.ChromatinInteractionDataset(
@@ -318,6 +340,8 @@ def init_dataset(args: argparse.Namespace) -> tuple:
         target_min_clip=args.target_min_clip,
         target_max_clip=args.target_max_clip,
         target_shape=args.target_shape,
+        cnv_file=args.cnv_file,
+        cnv_log_transform=args.cnv_log_transform,
     )
     return (train, val, test, train_ds, val_ds, test_ds, val_chroms, test_chroms)
 
@@ -381,6 +405,8 @@ def main():
         "window_size": args.window_size,
         "bw_files": args.bw_files,
         "bw_transforms": args.bw_transforms,
+        "cnv_file": args.cnv_file,
+        "cnv_log_transform": args.cnv_log_transform,
         "genome": args.genome,
         "resolution": train_ds.resolution,
         "diagonal_offset": args.diagonal_offset,

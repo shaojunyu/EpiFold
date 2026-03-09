@@ -14,6 +14,7 @@ from cooltools.lib.numutils import (
     observed_over_expected,
     interp_nan,
 )
+from .cnv_utils import load_cnv_segments, get_cnv_track
 
 
 class ChromatinInteractionDataset(Dataset):
@@ -58,6 +59,12 @@ class ChromatinInteractionDataset(Dataset):
             Number of random shift versions to generate per sample (default: 1).
         seed: int
             The random seed for data augmentation.
+        cnv_file: str, optional
+            Path to an ASCAT CNV .seg.txt file. If provided, per-base copy number
+            is concatenated as an additional input channel.
+        cnv_log_transform: bool
+            If True, apply log2(CN/2 + 1) transform to normalize CNV values.
+            This centers diploid (CN=2) at ~1.0. Default: True.
     """
 
     def __init__(
@@ -82,6 +89,9 @@ class ChromatinInteractionDataset(Dataset):
         max_seq_shift: int = 0,  # max shift of input DNA seq (in bp), if > 0, enables shift augmentation for all samples
         n_shifts_per_sample: int = 1,  # number of random shift versions per sample
         seed: int = 0,  # random seed for data augmentation
+        # CNV data
+        cnv_file: Optional[str] = None,  # path to ASCAT CNV .seg.txt file
+        cnv_log_transform: bool = True,  # apply log2(CN/2 + 1) transform
     ):
         super().__init__()
         self.intervals = intervals
@@ -100,6 +110,8 @@ class ChromatinInteractionDataset(Dataset):
         self.max_seq_shift = max_seq_shift
         self.n_shifts_per_sample = n_shifts_per_sample
         self.seed = seed
+        self.cnv_file = cnv_file
+        self.cnv_log_transform = cnv_log_transform
 
         # whether in prediction mode
         # if True, the dataset will return only the input sequence
@@ -123,6 +135,11 @@ class ChromatinInteractionDataset(Dataset):
                 self.cool.append(cooler.Cooler(cool_file))
                 self.resolution = int(self.cool[-1].info["bin-size"])
 
+        # Detect chromosome naming convention in cool files
+        # Check if chromosomes have "chr" prefix
+        cool_chroms = self.cool[0].chroms()[:]["name"].tolist()
+        self._cool_has_chr_prefix = any(c.startswith("chr") for c in cool_chroms)
+
         # Convert bigwig transform strings to functions
         if bigwig_transforms is not None:
             if isinstance(bigwig_transforms, str):
@@ -144,6 +161,12 @@ class ChromatinInteractionDataset(Dataset):
                 self.bigwig_transforms.append(transform_map[transform])
         else:
             self.bigwig_transforms = None
+
+        # Load CNV data if provided
+        if cnv_file is not None:
+            self.cnv_df = load_cnv_segments(cnv_file)
+        else:
+            self.cnv_df = None
 
         # Build augmentation index mapping
         self._build_augmentation_index()
@@ -273,10 +296,13 @@ class ChromatinInteractionDataset(Dataset):
         print(f"  Original samples: {len(self.intervals)}")
         print(f"  Total augmented samples: {len(self.augmentation_map)}")
         print(f"  Augmentation breakdown:")
-        for aug_type, count in self.augmentation_map["aug_type"].value_counts().items():
-            print(f"    {aug_type}: {count}")
-        if self.max_seq_shift > 0 and self.n_shifts_per_sample > 0:
-            print(f"  Shifts per sample: {self.n_shifts_per_sample}")
+        if len(self.augmentation_map) > 0:
+            for aug_type, count in (
+                self.augmentation_map["aug_type"].value_counts().items()
+            ):
+                print(f"    {aug_type}: {count}")
+            if self.max_seq_shift > 0 and self.n_shifts_per_sample > 0:
+                print(f"  Shifts per sample: {self.n_shifts_per_sample}")
         print()
 
     def _reverse_complement_target(self, target):
@@ -339,6 +365,28 @@ class ChromatinInteractionDataset(Dataset):
         output = mats_rc[:, triu_indices[0], triu_indices[1]]
 
         return output
+
+    def _convert_chrom_name(self, chrom: str) -> str:
+        """Convert chromosome name to match cool file format.
+
+        Args:
+            chrom: Chromosome name (e.g., 'chr1' or '1')
+
+        Returns:
+            Chromosome name matching the cool file format
+        """
+        chrom = str(chrom)
+        has_chr = chrom.startswith("chr")
+
+        if self._cool_has_chr_prefix and not has_chr:
+            # Cool file has chr prefix, but interval doesn't
+            return f"chr{chrom}"
+        elif not self._cool_has_chr_prefix and has_chr:
+            # Cool file doesn't have chr prefix, but interval does
+            return chrom[3:]  # Remove "chr" prefix
+        else:
+            # Already matching
+            return chrom
 
     def fetch_region(self, region: str) -> np.ndarray:
         """Fetch chromatin contact data at a region"""
@@ -450,8 +498,25 @@ class ChromatinInteractionDataset(Dataset):
 
             seq = torch.cat([seq, bw_signal], dim=0)
 
+        # Add CNV track if provided (use same shifted coordinates as sequence)
+        if self.cnv_df is not None:
+            cnv_track = get_cnv_track(self.cnv_df, chrom, seq_start, seq_end)
+            if self.cnv_log_transform:
+                cnv_track = np.log2(cnv_track / 2.0 + 1.0)
+            cnv_track = torch.tensor(cnv_track, dtype=torch.float32).unsqueeze(
+                0
+            )  # (1, L)
+
+            # Apply reverse complement to CNV track if needed
+            if apply_rc:
+                cnv_track = torch.flip(cnv_track, dims=[1])
+
+            seq = torch.cat([seq, cnv_track], dim=0)
+
         # Fetch target using original (non-shifted) region
-        region = "{}:{}-{}".format(chrom, start, end)
+        # Convert chromosome name to match cool file format
+        cool_chrom = self._convert_chrom_name(chrom)
+        region = "{}:{}-{}".format(cool_chrom, start, end)
         label = self.fetch_region(region)
         label = torch.tensor(label, dtype=torch.float32)
 
