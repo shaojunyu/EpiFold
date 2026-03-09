@@ -8,57 +8,80 @@ import cooler
 import pandas as pd
 import numpy as np
 from torch.utils.data import Dataset
-from typing import List, Union, Optional, Tuple
-from cooltools.lib.numutils import (
-    adaptive_coarsegrain,
-    observed_over_expected,
-    interp_nan,
-)
+from typing import List, Union, Optional
+
+from epifold.data.normalization import normalize_log2, normalize_akita, normalize_orca
 from .cnv_utils import load_cnv_segments, get_cnv_track
 
 
 class ChromatinInteractionDataset(Dataset):
     """
-    A dataset class for multi-omics data.
+    A dataset class for chromatin interaction data (Hi-C, HiChIP, Micro-C, etc.)
+    with optional epigenomic signal (bigwig) inputs.
+
+    Supports three target normalization presets:
+    - 'log2': Simple log2(balanced + 1). Suitable for general use.
+    - 'akita': Akita-style local observed/expected normalization.
+        Uses adaptive coarse-graining, local O/E, log transform, and clipping.
+        (Fudenberg et al., Nature Methods 2020)
+    - 'orca': Orca-style global observed/expected normalization.
+        Uses adaptive coarse-graining with pre-computed expected values.
+        Requires ``orca_expected_npy`` to be specified.
+        (Zhou, Nature Genetics 2022)
+
     Args:
         intervals: pd.DataFrame
             A DataFrame containing the genomic intervals with columns:
             'chrom', 'start', 'end'.
-        # hic, hichip, micro-C or other types of chromatin interaction data
-        cool_files: Union[str, List[str]],
-            The path to the .mcool/.cool files, multiple files can be specified
+        cool_files: Union[str, List[str]]
+            Path to the .mcool/.cool files. Multiple files can be specified
             for multi-task learning.
-        resolution: int
-            The resolution for the Hi-C data if it is a mcool file,
-            otherwise this parameter is ignored and
-            the default resolution from cool file is used.
+        resolution: int, optional
+            Resolution for Hi-C data (required for .mcool files).
+            For .cool files, the resolution is read from file metadata.
+        balance: bool
+            Whether to use ICE-balanced matrix. Only used by 'log2' normalization.
+            'akita' and 'orca' presets always use balanced matrices internally.
         diagonal_offset: int
-            The offset for the diagonal, used to ignore the first n diagonals.
+            Number of near-diagonal diagonals to exclude. Used for upper
+            triangle extraction and Akita-style diagonal clipping.
         genome: str
-            The genome version of the Hi-C data.
+            Genome assembly version (default: 'hg38').
         bigwig_files: Union[str, List[str]], optional
-            The path to the bigwig files.
+            Path to bigwig files for epigenomic signal input.
         bigwig_transforms: Union[str, List[str]], optional
-            The transform to apply to the bigwig signal. Options: 'log', 'sqrt', 'none'.
+            Transform to apply to bigwig signal. Options: 'log', 'sqrt', 'none'.
         target_crop_size: int
-            The size to crop the chromatin interaction matrix, 0 means no cropping.
+            Number of bins to crop from each side of the matrix (default: 0).
         target_normalization: str
-            The normalization method for the Hi-C data. Options: 'log2', 'log_ove', 'ove'.
-            - 'log2': log2(balanced + 1)
-            - 'log_ove': log(O/E) using local observed/expected
-            - 'ove': O/E ratio using local observed/expected
+            Normalization method. Options: 'log2', 'akita', 'orca'.
+        target_shape: str
+            Output shape. 'upper_tri' for upper triangle vector,
+            'matrix' for full matrix (default: 'upper_tri').
         target_min_clip: float, optional
-            Minimum value to clip the target data. If None, no clipping is applied.
+            Minimum value to clip the target.
         target_max_clip: float, optional
-            Maximum value to clip the target data. If None, no clipping is applied.
+            Maximum value to clip the target.
+        akita_clip: float
+            Symmetric clip value for Akita log(O/E) (default: 2).
+            Only used when target_normalization='akita'.
+        orca_expected_npy: Union[str, List[str]], optional
+            Path to pre-computed expected values (.npy) for Orca normalization.
+            Required when target_normalization='orca'.
+            If a single string is provided, it is used for all cool files.
+            If a list, must match the number of cool_files.
+        orca_downsample_to: int, optional
+            Target matrix dimension for Orca downsampling.
+            Only used when target_normalization='orca'.
         rc_augment: bool
-            Whether to apply reverse complement augmentation. If True, adds RC copies for all samples.
+            Whether to add reverse complement augmented copies (default: False).
         max_seq_shift: int
-            The maximum shift of the input DNA sequence (in bp). If > 0, enables shift augmentation for all samples.
+            Maximum shift of input DNA sequence in bp. If > 0, enables
+            shift augmentation (default: 0).
         n_shifts_per_sample: int
-            Number of random shift versions to generate per sample (default: 1).
+            Number of random shift versions per sample (default: 1).
         seed: int
-            The random seed for data augmentation.
+            Random seed for data augmentation (default: 0).
         cnv_file: str, optional
             Path to an ASCAT CNV .seg.txt file. If provided, per-base copy number
             is concatenated as an additional input channel.
@@ -66,6 +89,8 @@ class ChromatinInteractionDataset(Dataset):
             If True, apply log2(CN/2 + 1) transform to normalize CNV values.
             This centers diploid (CN=2) at ~1.0. Default: True.
     """
+
+    VALID_NORMALIZATIONS = ("log2", "akita", "orca")
 
     def __init__(
         self,
@@ -78,22 +103,38 @@ class ChromatinInteractionDataset(Dataset):
         # optional epigenomic data
         bigwig_files: Optional[Union[str, List[str]]] = None,
         bigwig_transforms: Optional[Union[str, List[str]]] = None,
-        # crop
+        # target processing
         target_crop_size: int = 0,
         target_normalization: str = "log2",
-        target_shape: str = "upper_tri",  # 'matrix' or 'upper_tri', return the full matrix or the upper triangle vector
-        target_min_clip: Optional[float] = None,  # minimum value to clip target data
-        target_max_clip: Optional[float] = None,  # maximum value to clip target data
+        target_shape: str = "upper_tri",
+        target_min_clip: Optional[float] = None,
+        target_max_clip: Optional[float] = None,
+        # akita-specific parameters
+        akita_clip: float = 2.0,
+        # orca-specific parameters
+        orca_expected_npy: Optional[Union[str, List[str]]] = None,
+        orca_downsample_to: Optional[int] = None,
         # data augmentation for input DNA sequence
-        rc_augment: bool = False,  # reverse complement augmentation (applies to all samples)
-        max_seq_shift: int = 0,  # max shift of input DNA seq (in bp), if > 0, enables shift augmentation for all samples
-        n_shifts_per_sample: int = 1,  # number of random shift versions per sample
-        seed: int = 0,  # random seed for data augmentation
+        rc_augment: bool = False,
+        max_seq_shift: int = 0,
+        n_shifts_per_sample: int = 1,
+        seed: int = 0,
         # CNV data
-        cnv_file: Optional[str] = None,  # path to ASCAT CNV .seg.txt file
-        cnv_log_transform: bool = True,  # apply log2(CN/2 + 1) transform
+        cnv_file: Optional[str] = None,
+        cnv_log_transform: bool = True,
     ):
         super().__init__()
+
+        if target_normalization not in self.VALID_NORMALIZATIONS:
+            raise ValueError(
+                f"Unknown target_normalization: '{target_normalization}'. "
+                f"Options: {self.VALID_NORMALIZATIONS}"
+            )
+        if target_normalization == "orca" and orca_expected_npy is None:
+            raise ValueError(
+                "orca_expected_npy must be specified when target_normalization='orca'"
+            )
+
         self.intervals = intervals
         self.cool_files = cool_files
         self.resolution = resolution
@@ -106,6 +147,9 @@ class ChromatinInteractionDataset(Dataset):
         self.target_normalization = target_normalization
         self.target_min_clip = target_min_clip
         self.target_max_clip = target_max_clip
+        self.akita_clip = akita_clip
+        self.orca_expected_npy = orca_expected_npy
+        self.orca_downsample_to = orca_downsample_to
         self.rc_augment = rc_augment
         self.max_seq_shift = max_seq_shift
         self.n_shifts_per_sample = n_shifts_per_sample
@@ -124,19 +168,26 @@ class ChromatinInteractionDataset(Dataset):
             cool_files = [cool_files]
         for cool_file in cool_files:
             if cool_file.endswith(".mcool"):
-                # mcool file, use resolution
                 if resolution is None:
                     raise ValueError("Resolution must be specified for mcool files.")
                 self.cool.append(
                     cooler.Cooler(f"{cool_file}::resolutions/{resolution}")
                 )
             else:
-                # cool file, use default resolution
                 self.cool.append(cooler.Cooler(cool_file))
                 self.resolution = int(self.cool[-1].info["bin-size"])
 
+        # Normalize orca_expected_npy to a list matching cool files
+        if self.orca_expected_npy is not None:
+            if isinstance(self.orca_expected_npy, str):
+                self.orca_expected_npy = [self.orca_expected_npy] * len(self.cool)
+            if len(self.orca_expected_npy) != len(self.cool):
+                raise ValueError(
+                    f"orca_expected_npy length ({len(self.orca_expected_npy)}) "
+                    f"must match cool_files length ({len(self.cool)})"
+                )
+
         # Detect chromosome naming convention in cool files
-        # Check if chromosomes have "chr" prefix
         cool_chroms = self.cool[0].chroms()[:]["name"].tolist()
         self._cool_has_chr_prefix = any(c.startswith("chr") for c in cool_chroms)
 
@@ -292,10 +343,10 @@ class ChromatinInteractionDataset(Dataset):
         self.augmentation_map = self.augmentation_map.drop_duplicates()
 
         # Print augmentation summary
-        print(f"\nAugmentation Summary:")
+        print("\nAugmentation Summary:")
         print(f"  Original samples: {len(self.intervals)}")
         print(f"  Total augmented samples: {len(self.augmentation_map)}")
-        print(f"  Augmentation breakdown:")
+        print("  Augmentation breakdown:")
         if len(self.augmentation_map) > 0:
             for aug_type, count in (
                 self.augmentation_map["aug_type"].value_counts().items()
@@ -389,39 +440,41 @@ class ChromatinInteractionDataset(Dataset):
             return chrom
 
     def fetch_region(self, region: str) -> np.ndarray:
-        """Fetch chromatin contact data at a region"""
+        """
+        Fetch and normalize chromatin contact data for a region.
+
+        Applies the normalization method specified by ``target_normalization``:
+        - 'log2': log2(balanced + 1)
+        - 'akita': local O/E with adaptive coarse-graining and clipping
+        - 'orca': global O/E with pre-computed expected values
+
+        Args:
+            region: Genomic region string, e.g. 'chr1:0-1000000'.
+
+        Returns:
+            np.ndarray of shape [n_tasks, ...] where the spatial dimensions
+            depend on ``target_shape`` ('matrix' or 'upper_tri').
+        """
         dat = []
 
-        for clr in self.cool:
+        for i, clr in enumerate(self.cool):
             if self.target_normalization == "log2":
-                # Standard log2 normalization
-                matrix = np.log2(clr.matrix(balance=self.balance).fetch(region) + 1)
+                matrix = normalize_log2(clr, region, balance=self.balance)
 
-            elif self.target_normalization in ["ove", "log_ove"]:
-                # Local O/E normalization (Like Akita-style, Orca-style)
-                # balanced = clr.matrix(balance=True).fetch(region)
-                # raw = clr.matrix(balance=False).fetch(region)
-
-                # Apply adaptive coarse-graining
-                observed = adaptive_coarsegrain(
-                    clr.matrix(balance=True).fetch(region),
-                    clr.matrix(balance=False).fetch(region),
+            elif self.target_normalization == "akita":
+                matrix = normalize_akita(
+                    clr,
+                    region,
+                    diagonal_offset=self.diagonal_offset,
+                    clip=self.akita_clip,
                 )
 
-                # Calculate local observed/expected
-                mask = ~np.isnan(observed)
-                oe = observed_over_expected(interp_nan(observed), mask)[0]
-
-                if self.target_normalization == "log_ove":
-                    # log(O/E)
-                    matrix = np.log(oe)
-                else:
-                    # Raw O/E ratio
-                    matrix = oe
-            else:
-                raise ValueError(
-                    f"Unknown target normalization: {self.target_normalization}. "
-                    f"Options: 'log2', 'ove', 'log_ove'"
+            elif self.target_normalization == "orca":
+                matrix = normalize_orca(
+                    clr,
+                    region,
+                    expected_npy=self.orca_expected_npy[i],
+                    downsample_to=self.orca_downsample_to,
                 )
 
             dat.append(matrix)
@@ -534,149 +587,3 @@ class ChromatinInteractionDataset(Dataset):
             return seq
 
         return seq, label
-
-
-class AkitaDataset(Dataset):
-    """
-    A dataset class for Akita data.
-    The dataset loads preprocessed numpy files by Akita pipeline for inputs and targets.
-
-    Args:
-        input_numpy_file: Path to input numpy file
-        target_numpy_file: Path to target numpy file
-        cell_type: Optional cell type identifier
-        rc_augment: If True, augment training set by adding reverse complement copies
-        rc_augment_ratio: Ratio of samples to augment with RC (default: 0.1 for 10%)
-        rc_augment_seed: Random seed for selecting which samples to augment
-        diagonal_offset: Diagonal offset for upper triangle (default: 2)
-    """
-
-    def __init__(
-        self,
-        input_numpy_file: str,
-        target_numpy_file: str,
-        cell_type: Optional[str] = None,
-        rc_augment: bool = False,
-        rc_augment_ratio: float = 0.1,
-        rc_augment_seed: int = 42,
-        diagonal_offset: int = 2,
-    ) -> None:
-        super().__init__()
-        self.input_numpy_file = input_numpy_file
-        self.target_numpy_file = target_numpy_file
-        self.cell_type = cell_type
-        self.rc_augment = rc_augment
-        self.rc_augment_ratio = rc_augment_ratio
-        self.diagonal_offset = diagonal_offset
-        self.inputs = np.load(self.input_numpy_file, mmap_mode="r")
-        self.targets = np.load(self.target_numpy_file, mmap_mode="r")
-
-        self.prediction_mode = False
-
-        # Build index mapping for RC augmentation
-        # If rc_augment=True, expand dataset by adding RC copies of selected samples
-        if self.rc_augment:
-            n_original = self.inputs.shape[0]
-            n_rc = int(n_original * rc_augment_ratio)
-
-            # Randomly select which samples to augment with RC
-            rng = np.random.RandomState(rc_augment_seed)
-            self.rc_indices = rng.choice(n_original, size=n_rc, replace=False)
-
-            # Create index mapping:
-            # indices [0, n_original) -> original samples
-            # indices [n_original, n_original+n_rc) -> RC augmented samples
-            self.index_map = []
-            self.is_rc = []
-
-            # Add all original samples
-            for i in range(n_original):
-                self.index_map.append(i)
-                self.is_rc.append(False)
-
-            # Add RC augmented samples
-            for i in self.rc_indices:
-                self.index_map.append(i)
-                self.is_rc.append(True)
-        else:
-            # No augmentation, use original indices
-            n_original = self.inputs.shape[0]
-            self.index_map = list(range(n_original))
-            self.is_rc = [False] * n_original
-
-    def _reverse_complement_triu(self, triu_vector):
-        """
-        Apply reverse complement to an upper triangle vector.
-        Steps:
-        1. Convert upper triangle vector to full symmetric matrix
-        2. Flip the matrix both vertically and horizontally (RC)
-        3. Extract upper triangle back to vector
-
-        Args:
-            triu_vector: tensor of shape [n_tasks, vec_len] or [vec_len]
-        """
-        # Handle both single task and multi-task cases
-        if triu_vector.dim() == 1:
-            triu_vector = triu_vector.unsqueeze(0)
-            squeeze_output = True
-        else:
-            squeeze_output = False
-
-        n_tasks, vec_len = triu_vector.shape
-
-        # Infer matrix size from vector length
-        n = int(np.sqrt(2 * vec_len + 0.25) - 0.5) + self.diagonal_offset
-
-        # Create empty matrices for all tasks at once [n_tasks, n, n]
-        mats = torch.zeros(n_tasks, n, n, dtype=triu_vector.dtype)
-
-        # Fill upper triangles for all tasks
-        triu_indices = torch.triu_indices(n, n, offset=self.diagonal_offset)
-        mats[:, triu_indices[0], triu_indices[1]] = triu_vector
-
-        # Make symmetric by copying upper to lower (transpose last 2 dims)
-        mats = mats + mats.transpose(1, 2)
-
-        # Reverse complement: flip spatial dimensions for all tasks
-        mats_rc = torch.flip(mats, dims=[1, 2])
-
-        # Extract upper triangles back for all tasks
-        output = mats_rc[:, triu_indices[0], triu_indices[1]]
-
-        if squeeze_output:
-            output = output.squeeze(0)
-
-        return output
-
-    def __len__(self) -> int:
-        return len(self.index_map)
-
-    def __getitem__(
-        self, idx: int
-    ) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
-        # Get the actual data index and whether to apply RC
-        data_idx = self.index_map[idx]
-        apply_rc = self.is_rc[idx]
-
-        input_seq = torch.tensor(self.inputs[data_idx], dtype=torch.float32)
-        # input_seq shape: (L, 4), need to transpose to (4, L)
-        input_seq = input_seq.permute(1, 0)
-
-        # Apply reverse complement if this is an RC augmented sample
-        if apply_rc:
-            # Reverse complement: flip both dimensions
-            # (4, L) -> reverse bases (flip dim 0: A<->T, C<->G) and reverse sequence (flip dim 1)
-            input_seq = torch.flip(input_seq, dims=[0, 1])
-
-        if self.prediction_mode:
-            return input_seq
-
-        target = torch.tensor(self.targets[data_idx], dtype=torch.float32)
-        target = target.permute(1, 0)
-
-        # Apply RC transformation to target if needed
-        if apply_rc:
-            # Reverse complement the Hi-C contact matrix (upper triangle vector)
-            target = self._reverse_complement_triu(target)
-
-        return input_seq, target
