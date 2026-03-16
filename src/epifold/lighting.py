@@ -9,6 +9,7 @@ from .model.models import (
     AkitaModel,
 )  # Assuming EpiFoldModel is defined in models.py
 from torch.utils.data import DataLoader
+import logging
 from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping
 from pytorch_lightning.loggers import CSVLogger
 
@@ -227,6 +228,21 @@ class EpiFoldLightning(pl.LightningModule):
         # reset dataset to original mode
         dataset.prediction_mode = prediction_mode
         return predictions
+
+    def on_train_epoch_start(self):
+        if self.train_params.get("verbose"):
+            v_logger = logging.getLogger("dataset_verbose")
+            v_logger.info(f"========== TRAIN EPOCH {self.current_epoch} ==========")
+
+    def on_validation_epoch_start(self):
+        if self.train_params.get("verbose"):
+            v_logger = logging.getLogger("dataset_verbose")
+            v_logger.info(f"========== VAL EPOCH {self.current_epoch} ==========")
+
+    def on_test_epoch_start(self):
+        if self.train_params.get("verbose"):
+            v_logger = logging.getLogger("dataset_verbose")
+            v_logger.info(f"========== TEST EPOCH {self.current_epoch} ==========")
 
     def on_train_batch_start(self, batch, batch_idx):
         # Log the learning rate at the start of each batch

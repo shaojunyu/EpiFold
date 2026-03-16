@@ -98,6 +98,7 @@ def build_datasets(
         orca_downsample_to=args.orca_downsample_to,
         cnv_file=args.cnv_file,
         cnv_log_transform=args.cnv_log_transform,
+        verbose=args.verbose,
     )
 
     random_window_bins = args.window_size // args.resolution
@@ -122,10 +123,11 @@ def build_datasets(
             rc_prob=args.rc_prob,
             shift_prob=args.shift_prob,
             max_seq_shift=args.max_seq_shift,
+            dataset_name="train",
             **shared_kwargs,
         )
-        val_ds = ChromatinInteractionDataset(intervals=val_df, **shared_kwargs)
-        test_ds = ChromatinInteractionDataset(intervals=test_df, **shared_kwargs)
+        val_ds = ChromatinInteractionDataset(intervals=val_df, dataset_name="val", **shared_kwargs)
+        test_ds = ChromatinInteractionDataset(intervals=test_df, dataset_name="test", **shared_kwargs)
 
     else:
         # ---- Random-mode: no intervals file ----
@@ -146,22 +148,31 @@ def build_datasets(
             random_window_bins=random_window_bins,
             random_nan_ratio_threshold=args.random_nan_threshold,
             use_chroms=train_chroms,
+            dataset_name="train",
             **shared_kwargs,
         )
         val_ds = ChromatinInteractionDataset(
             intervals=None,
-            random_samples_per_epoch=args.random_samples_per_epoch // 5,
+            rc_prob=args.rc_prob,
+            shift_prob=args.shift_prob,
+            max_seq_shift=args.max_seq_shift,
+            random_samples_per_epoch=int(args.random_samples_per_epoch * 0.2), # 20% validation
             random_window_bins=random_window_bins,
             random_nan_ratio_threshold=args.random_nan_threshold,
             use_chroms=val_chroms,
+            dataset_name="val",
             **shared_kwargs,
         )
         test_ds = ChromatinInteractionDataset(
             intervals=None,
-            random_samples_per_epoch=args.random_samples_per_epoch // 5,
+            rc_prob=args.rc_prob,
+            shift_prob=args.shift_prob,
+            max_seq_shift=args.max_seq_shift,
+            random_samples_per_epoch=int(args.random_samples_per_epoch * 0.2), # 20% test
             random_window_bins=random_window_bins,
             random_nan_ratio_threshold=args.random_nan_threshold,
             use_chroms=test_chroms,
+            dataset_name="test",
             **shared_kwargs,
         )
 
@@ -273,6 +284,7 @@ def build_model(args: Namespace, train_ds: ChromatinInteractionDataset):
         checkpoint=True,
         early_stopping=True,
         patience=args.patience,
+        verbose=args.verbose,
     )
 
     scheduler_params = dict(
@@ -302,7 +314,7 @@ def run_training(args: Namespace) -> None:
 
     # ---- logging ----
     local_rank = int(os.environ.get("LOCAL_RANK", 0))
-    _setup_logging(args.output_dir, local_rank)
+    _setup_logging(args.output_dir, local_rank, args.verbose)
     logger.info("Hostname: %s", os.uname().nodename)
     logger.info("GPU: %s × %d", torch.cuda.get_device_name(local_rank), torch.cuda.device_count())
     logger.info("Args: %s", args)
@@ -362,7 +374,7 @@ def _evaluate_and_save(args, trainer, lightning_model, data, devices):
     logger.info("Done — outputs saved to %s", args.output_dir)
 
 
-def _setup_logging(output_dir: str, local_rank: int) -> None:
+def _setup_logging(output_dir: str, local_rank: int, verbose: bool) -> None:
     """Configure file + console logging (file only on rank 0)."""
     root = logging.getLogger()
     
@@ -377,6 +389,14 @@ def _setup_logging(output_dir: str, local_rank: int) -> None:
         fh = logging.FileHandler(os.path.join(output_dir, "train.log"))
         fh.setFormatter(fmt)
         root.addHandler(fh)
+
+        if verbose:
+            v_logger = logging.getLogger("dataset_verbose")
+            v_logger.setLevel(logging.INFO)
+            v_logger.propagate = False
+            v_fh = logging.FileHandler(os.path.join(output_dir, "sampling.log"))
+            v_fh.setFormatter(logging.Formatter("%(message)s"))
+            v_logger.addHandler(v_fh)
 
         ch = logging.StreamHandler()
         ch.setFormatter(fmt)

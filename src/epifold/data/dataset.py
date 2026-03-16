@@ -148,6 +148,8 @@ class ChromatinInteractionDataset(Dataset):
         random_nan_ratio_threshold: Optional[float] = None,
         random_max_retries: int = 1000,
         use_chroms: Optional[list[str]] = None,
+        verbose: bool = False,
+        dataset_name: str = "dataset",
     ):
         super().__init__()
 
@@ -205,6 +207,8 @@ class ChromatinInteractionDataset(Dataset):
         self.random_nan_ratio_threshold = random_nan_ratio_threshold
         self.random_max_retries = random_max_retries
         self.use_chroms = use_chroms
+        self.verbose = verbose
+        self.dataset_name = dataset_name
 
         # Whether in prediction mode (return input only, no label)
         self.prediction_mode = False
@@ -582,6 +586,13 @@ class ChromatinInteractionDataset(Dataset):
         new_start = aug["new_start"]
         new_end = aug["new_end"]
         apply_rc = aug["apply_rc"] # Boolean value, True if reverse complement is applied
+
+        if self.verbose:
+            v_logger = logging.getLogger("dataset_verbose")
+            msg = f"[{self.dataset_name.upper()}] Sampled region {chrom}:{start}-{end}"
+            if apply_rc or new_start != start:
+                msg += f" -> Augmented to {chrom}:{new_start}-{new_end} (rc={apply_rc})"
+            v_logger.info(msg)
 
         # ---- 3. Build input (sequence + optional channels) ----
         seq = self._build_sequence(chrom, new_start, new_end, apply_rc)

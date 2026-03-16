@@ -119,6 +119,8 @@ def build_parser() -> argparse.ArgumentParser:
     # ---- output ----
     p.add_argument("--output_dir", type=str, required=True,
                     help="Directory to save models, logs, and predictions.")
+    p.add_argument("--verbose", action="store_true",
+                    help="Log verbose information like random sampling intervals.")
 
     return p
 
