@@ -1,17 +1,34 @@
 """
-Normalization methods for chromatin interaction (Hi-C/HiChIP/Micro-C) data.
+Normalization methods for chromatin interaction (Hi-C / HiChIP / Micro-C) matrices.
 
-Supports three normalization presets:
-- log2: Simple log2(balanced + 1) transformation
-- akita: Local observed/expected normalization
-    (Fudenberg et al., Nature Methods 2020)
-    ref: https://www.nature.com/articles/s41592-020-0958-x
-- orca: Global observed/expected normalization with pre-computed expected values
-    (Zhou, Nature Genetics 2022)
-    ref: https://www.nature.com/articles/s41588-022-01065-4
+Three presets are provided:
+
+log2
+    Simple ``log2(balanced + 1)`` transformation.  Suitable for general use.
+
+akita
+    Local observed/expected normalization with adaptive coarse-graining,
+    diagonal clipping, and symmetric log-space clipping.
+
+    Reference: Fudenberg *et al.*, "Predicting 3D genome folding from DNA
+    sequence with Akita", *Nature Methods* 17, 1111–1117 (2020).
+    https://doi.org/10.1038/s41592-020-0958-x
+
+orca
+    Global observed/expected normalization using pre-computed
+    distance-dependent expected values plus optional block-average
+    downsampling.
+
+    Reference: Zhou, "Sequence-based modeling of three-dimensional genome
+    architecture from kilobase to chromosome scale", *Nature Genetics* 54,
+    725–734 (2022).  https://doi.org/10.1038/s41588-022-01065-4
 """
 
+from typing import Optional, Union
+
 import numpy as np
+import cooler
+
 from cooltools.lib.numutils import (
     adaptive_coarsegrain,
     observed_over_expected,
@@ -20,39 +37,52 @@ from cooltools.lib.numutils import (
 )
 
 
-def normalize_log2(clr, region, balance=False):
-    """
-    Simple log2(x + 1) normalization.
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
+
+def normalize_log2(
+    clr: cooler.Cooler,
+    region: Union[str, tuple],
+    balance: bool = False,
+) -> np.ndarray:
+    """Simple log2(x + 1) normalization.
 
     Parameters
     ----------
     clr : cooler.Cooler
-        Cooler object.
+        Cooler object containing the contact matrix.
     region : str or tuple
-        Genomic region, e.g. 'chr1:0-1000000' or ('chr1', 0, 1000000).
-    balance : bool
-        Whether to use balanced (ICE-normalized) matrix.
+        Genomic region, e.g. ``'chr1:0-1000000'`` or ``('chr1', 0, 1000000)``.
+    balance : bool, optional
+        Whether to use the ICE-balanced matrix (default ``False``).
 
     Returns
     -------
     np.ndarray
-        log2(matrix + 1)
+        2-D matrix of ``log2(counts + 1)`` values.
     """
     matrix = clr.matrix(balance=balance).fetch(region)
     return np.log2(matrix + 1)
 
 
-def normalize_akita(clr, region, diagonal_offset=2, clip=2.0):
-    """
-    Akita-style local observed/expected normalization.
+def normalize_akita(
+    clr: cooler.Cooler,
+    region: Union[str, tuple],
+    diagonal_offset: int = 2,
+    clip: float = 2.0,
+) -> np.ndarray:
+    """Akita-style local observed/expected normalization.
 
-    Steps:
-    1. Fetch balanced and raw matrices
-    2. Clip near-diagonal values by median of the reference diagonal
-    3. Adaptive coarse-graining to fill NaN values
-    4. Compute local observed/expected ratio
-    5. Log transform and clip to [-clip, clip]
-    6. Interpolate remaining NaNs
+    Processing pipeline:
+
+    1. Fetch balanced and raw matrices.
+    2. Clip near-diagonal values by the median of the reference diagonal.
+    3. Adaptive coarse-graining to fill NaN-sparse regions.
+    4. Compute local observed/expected ratio.
+    5. Log-transform and symmetrically clip to ``[-clip, clip]``.
+    6. Interpolate remaining NaNs.
 
     Parameters
     ----------
@@ -60,22 +90,27 @@ def normalize_akita(clr, region, diagonal_offset=2, clip=2.0):
         Cooler object.
     region : str or tuple
         Genomic region.
-    diagonal_offset : int
-        Number of near-diagonal diagonals to clip (default: 2).
-    clip : float
-        Symmetric clip value for log(O/E) (default: 2.0).
+    diagonal_offset : int, optional
+        Number of near-diagonal diagonals to clip (default ``2``).
+    clip : float, optional
+        Symmetric clip bound for log(O/E) values (default ``2.0``).
 
     Returns
     -------
     np.ndarray
-        Clipped log(O/E) matrix.
+        2-D clipped log(O/E) matrix with NaNs interpolated.
+
+    Notes
+    -----
+    Follows the preprocessing described in Fudenberg *et al.* (2020),
+    *Nature Methods* 17, 1111–1117.
     """
     balanced = clr.matrix(balance=True).fetch(region)
     raw = clr.matrix(balance=False).fetch(region)
 
     nan_mask = np.isnan(balanced)
 
-    # Clip near-diagonal values using median of the reference diagonal
+    # Clip near-diagonal entries to the median of the reference diagonal
     clipval = np.nanmedian(np.diag(balanced, diagonal_offset))
     for i in range(diagonal_offset):
         set_diag(balanced, clipval, i)
@@ -85,11 +120,11 @@ def normalize_akita(clr, region, diagonal_offset=2, clip=2.0):
     # Adaptive coarse-graining to fill sparse regions
     smoothed = adaptive_coarsegrain(balanced, raw, cutoff=2, max_levels=8)
 
-    # Local observed/expected
+    # Local observed / expected
     nan_mask = np.isnan(smoothed)
     oe = observed_over_expected(smoothed, ~nan_mask)[0]
 
-    # Log transform, clip, and interpolate NaNs
+    # Log-transform → clip → interpolate NaNs
     log_oe = np.log(oe)
     log_oe = np.clip(log_oe, -clip, clip)
     log_oe = interp_nan(log_oe)
@@ -97,16 +132,23 @@ def normalize_akita(clr, region, diagonal_offset=2, clip=2.0):
     return log_oe
 
 
-def normalize_orca(clr, region, expected_npy, downsample_to=None):
-    """
-    Orca-style global observed/expected normalization with pre-computed expected values.
+def normalize_orca(
+    clr: cooler.Cooler,
+    region: Union[str, tuple],
+    expected_npy: str,
+    downsample_to: Optional[int] = None,
+) -> np.ndarray:
+    """Orca-style global observed/expected normalization.
 
-    Steps:
-    1. Fetch balanced and raw matrices
-    2. Adaptive coarse-graining
-    3. Compute global O/E using pre-computed distance-dependent expected values
-    4. Log transform
-    5. Optional downsampling by block averaging
+    Processing pipeline:
+
+    1. Fetch balanced and raw matrices.
+    2. Adaptive coarse-graining.
+    3. Build an expected-contact matrix from pre-computed
+       distance-dependent values.
+    4. Compute ``log(O / E)`` (with epsilon stabilization).
+    5. Optionally downsample by block averaging.
+    6. Interpolate remaining NaNs.
 
     Parameters
     ----------
@@ -115,15 +157,20 @@ def normalize_orca(clr, region, expected_npy, downsample_to=None):
     region : str or tuple
         Genomic region.
     expected_npy : str
-        Path to pre-computed expected values (.npy file).
-        These are log-space expected contact frequencies by genomic distance.
+        Path to a ``.npy`` file of *log-space* expected contact frequencies
+        indexed by genomic distance (in bins).
     downsample_to : int, optional
-        Target matrix dimension for downsampling by block averaging.
+        If given, reduce matrix to this dimension via block averaging.
 
     Returns
     -------
     np.ndarray
-        log(O/E) matrix, optionally downsampled.
+        2-D log(O/E) matrix, optionally downsampled, with NaNs interpolated.
+
+    Notes
+    -----
+    Follows the preprocessing described in Zhou (2022),
+    *Nature Genetics* 54, 725–734.
     """
     balanced = clr.matrix(balance=True).fetch(region)
     raw = clr.matrix(balance=False).fetch(region)
@@ -139,11 +186,11 @@ def normalize_orca(clr, region, expected_npy, downsample_to=None):
         np.abs(np.arange(n_bins)[:, None] - np.arange(n_bins)[None, :])
     ]
 
-    # Calculate log(O/E)
+    # log(O / E) with epsilon stabilization
     eps = np.min(expected)
     log_oe = np.log((observed + eps) / (expected + eps))
 
-    # Optional downsampling by block averaging
+    # Optional block-average downsampling
     if downsample_to is not None:
         factor = n_bins // downsample_to
         log_oe = np.nanmean(

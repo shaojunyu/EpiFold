@@ -1,9 +1,32 @@
+"""
+epifold.data — Data loading, normalization, and dataset utilities for EpiFold.
+
+This package provides:
+
+- :class:`ChromatinInteractionDataset`: A PyTorch ``Dataset`` for chromatin
+  interaction data (Hi-C / HiChIP / Micro-C) with optional epigenomic (bigwig)
+  and CNV inputs, supporting stochastic augmentation (reverse-complement and
+  sequence shift).
+
+- Normalization functions for contact matrices:
+  - :func:`normalize_log2` — simple log2(x + 1)
+  - :func:`normalize_akita` — local observed/expected (Fudenberg et al. 2020)
+  - :func:`normalize_orca` — global observed/expected (Zhou 2022)
+
+- CNV utilities:
+  - :func:`load_cnv_segments` — load ASCAT CNV segment files
+  - :func:`get_cnv_track` — generate per-base copy-number tracks
+"""
+
 from epifold.data.dataset import ChromatinInteractionDataset
 from epifold.data.normalization import normalize_log2, normalize_akita, normalize_orca
+from epifold.data.cnv_utils import load_cnv_segments, get_cnv_track
 
 __all__ = [
     "ChromatinInteractionDataset",
     "normalize_log2",
     "normalize_akita",
     "normalize_orca",
+    "load_cnv_segments",
+    "get_cnv_track",
 ]
