@@ -10,3 +10,4 @@ einops
 opt-einsum
 lxml
 cooltools
+tensorboard

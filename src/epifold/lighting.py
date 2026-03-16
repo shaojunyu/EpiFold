@@ -11,7 +11,7 @@ from .model.models import (
 from torch.utils.data import DataLoader
 import logging
 from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping
-from pytorch_lightning.loggers import CSVLogger
+from pytorch_lightning.loggers import CSVLogger, TensorBoardLogger
 
 
 class EpiFoldLightning(pl.LightningModule):
@@ -149,10 +149,14 @@ class EpiFoldLightning(pl.LightningModule):
                 callbacks.append(early_stopping)
 
         # logger
-        logger = CSVLogger(
+        csv_logger = CSVLogger(
             save_dir=self.train_params["output_dir"],
             # name="",
             version="",
+        )
+        tb_logger = TensorBoardLogger(
+            save_dir=self.train_params["output_dir"],
+            name="tensorboard_logs",
         )
 
         # Trainer
@@ -162,7 +166,7 @@ class EpiFoldLightning(pl.LightningModule):
             # precision="bf16",
             max_epochs=self.train_params["max_epochs"],
             gradient_clip_val=self.train_params.get("gradient_clip_val", None),
-            logger=logger,
+            logger=[csv_logger, tb_logger],
             callbacks=callbacks,
             accumulate_grad_batches=self.train_params["accumulate_grad_batches"]
             if "accumulate_grad_batches" in self.train_params
