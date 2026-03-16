@@ -128,7 +128,7 @@ class EpiFoldLightning(pl.LightningModule):
         # Checkpointing
         if self.train_params["checkpoint"] is True:
             checkpoint_callback = ModelCheckpoint(
-                monitor="val_loss", mode="min", save_last=True
+                monitor="val_loss", mode="min", save_last=True, save_top_k=5
             )
         elif isinstance(self.train_params["checkpoint"], dict):
             checkpoint_callback = ModelCheckpoint(**self.train_params["checkpoint"])
@@ -263,30 +263,34 @@ class EpiFoldLightning(pl.LightningModule):
             lr=self.train_params["learning_rate"],
             weight_decay=self.train_params.get("weight_decay", 0.01),
         )
-        scheduler1 = torch.optim.lr_scheduler.ConstantLR(
-            optimizer=optimizer,
-            factor=1.0,
-            total_iters=self.scheduler_params["warmup_epochs"],
-        )
-        scheduler2 = torch.optim.lr_scheduler.CosineAnnealingLR(
+        
+        warmup_epochs = self.scheduler_params.get("warmup_epochs", 0)
+        
+        scheduler_cosine = torch.optim.lr_scheduler.CosineAnnealingLR(
             optimizer=optimizer,
             T_max=self.scheduler_params["T_max"],
-            eta_min=self.scheduler_params["eta_min"],
+            eta_min=self.scheduler_params.get("eta_min", 1e-6),
         )
-        scheduler = torch.optim.lr_scheduler.SequentialLR(
-            optimizer=optimizer,
-            schedulers=[scheduler1, scheduler2],
-            milestones=[self.scheduler_params["warmup_epochs"]],
-        )
+        
+        if warmup_epochs > 0:
+            scheduler_warmup = torch.optim.lr_scheduler.LinearLR(
+                optimizer=optimizer,
+                start_factor=1e-3,
+                total_iters=warmup_epochs,
+            )
+            scheduler = torch.optim.lr_scheduler.SequentialLR(
+                optimizer=optimizer,
+                schedulers=[scheduler_warmup, scheduler_cosine],
+                milestones=[warmup_epochs],
+            )
+        else:
+            scheduler = scheduler_cosine
+
         return {
             "optimizer": optimizer,
             "lr_scheduler": {
                 "scheduler": scheduler,
-                "interval": "epoch",  # or 'epoch'
-                "monitor": "val_loss",  # metric to monitor
-                "strict": True,  # whether to enforce that the metric is available
-                "name": "WarmupCosineAnnealing",  # name of the scheduler
-                "frequency": 1,  # how often to call the scheduler
+                "interval": "epoch",
             },
         }
 

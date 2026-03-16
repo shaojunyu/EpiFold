@@ -289,7 +289,7 @@ def build_model(args: Namespace, train_ds: ChromatinInteractionDataset):
 
     scheduler_params = dict(
         warmup_epochs=args.warmup_epochs,
-        T_max=args.max_epochs,
+        T_max=max(1, args.max_epochs - args.warmup_epochs),
         eta_min=1e-6,
     )
 

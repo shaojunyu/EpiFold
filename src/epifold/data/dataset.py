@@ -589,9 +589,9 @@ class ChromatinInteractionDataset(Dataset):
 
         if self.verbose:
             v_logger = logging.getLogger("dataset_verbose")
-            msg = f"[{self.dataset_name.upper()}] Sampled region {chrom}:{start}-{end}"
+            msg = f"[{self.dataset_name.upper()}] {chrom}:{start}-{end}"
             if apply_rc or new_start != start:
-                msg += f" -> Augmented to {chrom}:{new_start}-{new_end} (rc={apply_rc})"
+                msg += f" -> {chrom}:{new_start}-{new_end} (rc={apply_rc}, shift={aug['shift']})"
             v_logger.info(msg)
 
         # ---- 3. Build input (sequence + optional channels) ----
