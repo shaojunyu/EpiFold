@@ -95,7 +95,6 @@ def test_fixed_interval_akita():
         cool_files=MCOOL_FILE,
         resolution=RESOLUTION,
         target_normalization="akita",
-        diagonal_offset=2,
         akita_clip=2.0,
     )
     seq, label = ds[0]

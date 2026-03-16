@@ -1,31 +1,35 @@
-embedding_dim: 96
+embedding_dim: 128
 encoder_params:
-    n_blocks: 8
-    stem_kernel_size: 15
-    stem_channels: 64
+    n_blocks: 12
+    stem_kernel_size: 11
+    stem_channels: 128
     channel_init: 64
     kernel_size: 3
     norm: True
-    pool_func: max
+    pool_func: attn
     pool_size: 2
     residual: True
+    act_func: gelu
+    dropout: 0.1
+    order: ACNDR
 transformer_params:
-    n_blocks: 1
+    n_blocks: 4
     n_heads: 8
-    n_pos_features: 96
+    n_pos_features: 64
     key_len: 64
     value_len: 64
     pos_dropout: 0.01
     attn_dropout: 0.05
     ff_dropout: 0.05
 decoder_params:
-    n_blocks: 9
-    stem_channels: 64
+    n_blocks: 12
+    stem_channels: 128
     stem_kernel_size: 3
     channel_init: 64
     kernel_size: 3
-    dilation_mult: 2
+    dilation_mult: 1.5
     norm: True
     residual: True
-    dropout: 0.05
+    act_func: gelu
+    dropout: 0.1
     order: ACNDR

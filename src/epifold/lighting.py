@@ -20,7 +20,7 @@ class EpiFoldLightning(pl.LightningModule):
         model_params: dict = {},
         train_params: dict = {
             "lr": 1e-3,
-            "optimizer": "adam",
+            "optimizer": "adamw",
             "batch_size": 2,
             "num_workers": 8,
             "devices": [0],
@@ -242,9 +242,6 @@ class EpiFoldLightning(pl.LightningModule):
         )
 
     def configure_optimizers(self):
-        optimizer = torch.optim.Adam(
-            self.parameters(), lr=self.train_params["learning_rate"], weight_decay=0
-        )
         optimizer = torch.optim.AdamW(
             self.parameters(),
             lr=self.train_params["learning_rate"],
@@ -277,24 +274,3 @@ class EpiFoldLightning(pl.LightningModule):
             },
         }
 
-        # add scheduler if specified
-        # if len(self.scheduler_params) > 0:
-        #     if self.scheduler_params["scheduler"] == "cosine":
-        #         scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-        #             T_max=self.scheduler_params["T_max"],
-        #             optimizer=optimizer,
-        #             eta_min=self.scheduler_params["eta_min"],
-        #         )
-        #     elif self.scheduler_params["scheduler"] == "step":
-        #         scheduler = torch.optim.lr_scheduler.StepLR(
-        #             optimizer=optimizer,
-        #             step_size=self.scheduler_params["step_size"],
-        #             gamma=self.scheduler_params["gamma"],
-        #         )
-        #     else:
-        #         raise NotImplementedError(
-        #             f"Scheduler {self.scheduler_params['scheduler']} not implemented"
-        #         )
-        #     return {"optimizer": optimizer, "lr_scheduler": scheduler}
-        # else:
-        #     return optimizer

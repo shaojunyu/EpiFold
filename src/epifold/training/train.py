@@ -1,0 +1,397 @@
+"""
+EpiFold training entry point.
+
+Usage::
+
+    python -m epifold.training.train \\
+        --intervals_file data/intervals.csv \\
+        --cool_files data/sample.mcool \\
+        --resolution 4000 --window_size 1000000 \\
+        --output_dir output/run1
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+from argparse import Namespace
+
+import numpy as np
+import pandas as pd
+import pytorch_lightning as pl
+import torch
+import yaml
+
+import epifold.lighting
+from epifold.data.dataset import ChromatinInteractionDataset
+from epifold.training.cli import parse_args
+from epifold.utils import five_fold_config
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Dataset construction
+# ---------------------------------------------------------------------------
+
+def _normalise_chroms(df: pd.DataFrame) -> pd.DataFrame:
+    """Ensure ``chrom`` column has ``chr`` prefix."""
+    df = df.copy()
+    df["chrom"] = (
+        df["chrom"].astype(str)
+        .apply(lambda c: c if c.startswith("chr") else f"chr{c}")
+    )
+    return df
+
+
+def _resolve_chrom_splits(args: Namespace) -> tuple[list[str], list[str]]:
+    """Return (val_chroms, test_chroms) from CLI args or a named fold."""
+    if args.val_chroms is not None and args.test_chroms is not None:
+        return args.val_chroms, args.test_chroms
+    if args.use_fold is not None:
+        fold_cfg = five_fold_config(args.use_fold)
+        return fold_cfg["val_chroms"], fold_cfg["test_chroms"]
+    raise ValueError(
+        "Must provide either --val_chroms + --test_chroms, or --use_fold."
+    )
+
+
+def build_datasets(
+    args: Namespace,
+) -> dict:
+    """Build train / val / test datasets from CLI arguments.
+
+    Two modes:
+    - **Fixed-interval**: ``--intervals_file`` provided → chrom-split into
+      train / val / test DataFrames.
+    - **Random-mode**: ``--intervals_file`` omitted → train dataset randomly
+      samples windows; val / test use all bins on their chroms.
+
+    Returns
+    -------
+    dict
+        Keys: ``train_ds``, ``val_ds``, ``test_ds``,
+        ``train_df``, ``val_df``, ``test_df``,
+        ``val_chroms``, ``test_chroms``.
+    """
+    from epifold.utils import HG38_CHROM_SIZES
+
+    val_chroms, test_chroms = _resolve_chrom_splits(args)
+    all_chroms = list(HG38_CHROM_SIZES.keys())
+    train_chroms = [c for c in all_chroms if c not in val_chroms + test_chroms]
+
+    # Shared dataset kwargs (target, normalisation, etc.)
+    shared_kwargs = dict(
+        cool_files=args.cool_files,
+        resolution=args.resolution,
+        balance=args.balance,
+        genome=args.genome,
+        bigwig_files=args.bw_files,
+        bigwig_transforms=args.bw_transforms,
+        target_crop_size=args.target_crop_size,
+        target_normalization=args.target_normalization,
+        target_min_clip=args.target_min_clip,
+        target_max_clip=args.target_max_clip,
+        akita_clip=args.akita_clip,
+        orca_expected_npy=args.orca_expected_npy,
+        orca_downsample_to=args.orca_downsample_to,
+        cnv_file=args.cnv_file,
+        cnv_log_transform=args.cnv_log_transform,
+    )
+
+    random_window_bins = args.window_size // args.resolution
+
+    if args.intervals_file is not None:
+        # ---- Fixed-interval mode ----
+        intervals = _normalise_chroms(pd.read_csv(args.intervals_file))
+
+        lengths = intervals["end"] - intervals["start"]
+        if not (lengths == args.window_size).all():
+            raise ValueError(
+                f"All intervals must be {args.window_size} bp, "
+                f"found sizes: {lengths.unique().tolist()}"
+            )
+
+        train_df = intervals[~intervals["chrom"].isin(val_chroms + test_chroms)].reset_index(drop=True)
+        val_df = intervals[intervals["chrom"].isin(val_chroms)].reset_index(drop=True)
+        test_df = intervals[intervals["chrom"].isin(test_chroms)].reset_index(drop=True)
+
+        train_ds = ChromatinInteractionDataset(
+            intervals=train_df,
+            rc_prob=args.rc_prob,
+            shift_prob=args.shift_prob,
+            max_seq_shift=args.max_seq_shift,
+            **shared_kwargs,
+        )
+        val_ds = ChromatinInteractionDataset(intervals=val_df, **shared_kwargs)
+        test_ds = ChromatinInteractionDataset(intervals=test_df, **shared_kwargs)
+
+    else:
+        # ---- Random-mode: no intervals file ----
+        if args.random_samples_per_epoch is None:
+            raise ValueError(
+                "--random_samples_per_epoch is required when --intervals_file is not provided."
+            )
+        train_df = pd.DataFrame()
+        val_df = pd.DataFrame()
+        test_df = pd.DataFrame()
+
+        train_ds = ChromatinInteractionDataset(
+            intervals=None,
+            rc_prob=args.rc_prob,
+            shift_prob=args.shift_prob,
+            max_seq_shift=args.max_seq_shift,
+            random_samples_per_epoch=args.random_samples_per_epoch,
+            random_window_bins=random_window_bins,
+            random_nan_ratio_threshold=args.random_nan_threshold,
+            use_chroms=train_chroms,
+            **shared_kwargs,
+        )
+        val_ds = ChromatinInteractionDataset(
+            intervals=None,
+            random_samples_per_epoch=args.random_samples_per_epoch // 5,
+            random_window_bins=random_window_bins,
+            random_nan_ratio_threshold=args.random_nan_threshold,
+            use_chroms=val_chroms,
+            **shared_kwargs,
+        )
+        test_ds = ChromatinInteractionDataset(
+            intervals=None,
+            random_samples_per_epoch=args.random_samples_per_epoch // 5,
+            random_window_bins=random_window_bins,
+            random_nan_ratio_threshold=args.random_nan_threshold,
+            use_chroms=test_chroms,
+            **shared_kwargs,
+        )
+
+    logger.info(
+        "Split sizes — train: %d, val: %d, test: %d",
+        len(train_ds), len(val_ds), len(test_ds),
+    )
+
+    return dict(
+        train_ds=train_ds, val_ds=val_ds, test_ds=test_ds,
+        train_df=train_df, val_df=val_df, test_df=test_df,
+        val_chroms=val_chroms, test_chroms=test_chroms,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Model construction
+# ---------------------------------------------------------------------------
+
+_DEFAULT_MODEL_PARAMS = dict(
+    embedding_dim=256,
+    encoder_params=dict(
+        n_blocks=9,
+        stem_kernel_size=15,
+        stem_channels=64,
+        channel_init=64,
+        kernel_size=5,
+        norm=True,
+        pool_func="attn",
+        pool_size=2,
+        residual=True,
+    ),
+    transformer_params=dict(
+        n_blocks=1,
+        n_heads=8,
+        n_pos_features=32,
+        key_len=64,
+        value_len=64,
+        pos_dropout=0.01,
+        attn_dropout=0.05,
+        ff_dropout=0.05,
+    ),
+    decoder_params=dict(
+        n_blocks=6,
+        stem_channels=128,
+        channel_init=128,
+        dilation_mult=2,
+        norm=True,
+        residual=True,
+        dropout=0.05,
+    ),
+)
+
+
+def build_model(args: Namespace, train_ds: ChromatinInteractionDataset):
+    """Create the EpiFoldLightning module."""
+
+    # Resolve GPU devices
+    if args.devices == "auto":
+        devices = list(range(torch.cuda.device_count()))
+    else:
+        devices = [int(x) for x in args.devices.replace(" ", "").split(",")]
+    logger.info("Using devices: %s", devices)
+
+    # Data params (metadata stored in checkpoint)
+    data_params = dict(
+        cool_files=args.cool_files,
+        resolution=args.resolution,
+        balance=args.balance,
+        genome=args.genome,
+        window_size=args.window_size,
+        bw_files=args.bw_files,
+        bw_transforms=args.bw_transforms,
+        cnv_file=args.cnv_file,
+        target_crop_size=args.target_crop_size,
+        target_normalization=args.target_normalization,
+        augmentation=dict(
+            rc_prob=args.rc_prob,
+            shift_prob=args.shift_prob,
+            max_seq_shift=args.max_seq_shift,
+        ),
+    )
+
+    # Model architecture params
+    model_params = dict(
+        input_seq_len=args.window_size,
+        input_channels=train_ds[0][0].shape[0],
+        chunk_size=train_ds.resolution,
+        target_crop_size=args.target_crop_size,
+        n_tasks=len(args.cool_files),
+        **_DEFAULT_MODEL_PARAMS,
+    )
+
+    # Override from YAML
+    if args.model_params:
+        with open(args.model_params) as f:
+            model_params.update(yaml.safe_load(f))
+        shutil.copy2(args.model_params, os.path.join(args.output_dir, "model_params.yaml"))
+
+    train_params = dict(
+        batch_size=args.batch_size,
+        devices=devices,
+        num_workers=args.num_workers,
+        learning_rate=args.learning_rate,
+        weight_decay=args.weight_decay,
+        gradient_clip_val=args.gradient_clip_val,
+        max_epochs=args.max_epochs,
+        output_dir=args.output_dir,
+        checkpoint=True,
+        early_stopping=True,
+        patience=args.patience,
+    )
+
+    scheduler_params = dict(
+        warmup_epochs=args.warmup_epochs,
+        T_max=args.max_epochs,
+        eta_min=1e-6,
+    )
+
+    lightning_model = epifold.lighting.EpiFoldLightning(
+        data_params=data_params,
+        model_params=model_params,
+        train_params=train_params,
+        scheduler_params=scheduler_params,
+    )
+
+    return lightning_model, devices
+
+
+# ---------------------------------------------------------------------------
+# Training loop
+# ---------------------------------------------------------------------------
+
+def run_training(args: Namespace) -> None:
+    """Full training pipeline: build → train → predict → save."""
+    pl.seed_everything(args.seed, workers=True)
+    os.makedirs(args.output_dir, exist_ok=True)
+
+    # ---- logging ----
+    local_rank = int(os.environ.get("LOCAL_RANK", 0))
+    _setup_logging(args.output_dir, local_rank)
+    logger.info("Hostname: %s", os.uname().nodename)
+    logger.info("GPU: %s × %d", torch.cuda.get_device_name(local_rank), torch.cuda.device_count())
+    logger.info("Args: %s", args)
+
+    # ---- datasets ----
+    data = build_datasets(args)
+    train_ds, val_ds, test_ds = data["train_ds"], data["val_ds"], data["test_ds"]
+
+    # ---- model ----
+    lightning_model, devices = build_model(args, train_ds)
+
+    # Log model info
+    with open(os.path.join(args.output_dir, "model.txt"), "w") as f:
+        f.write(str(lightning_model))
+    logger.info("Encoder RF: %s", lightning_model.model.seq_encoder.receptive_field)
+    logger.info("Decoder RF: %s", lightning_model.model.decoder.tower.receptive_field)
+    logger.info(
+        f"Embedding length for each chunk before projection: {lightning_model.model.encoder_output_seq_len}"
+    )
+
+    # ---- train ----
+    logger.info("Starting training")
+    trainer = lightning_model.train_on_dataset(train_ds, val_ds)
+    logger.info("Training complete")
+
+    # ---- evaluate on test set (rank 0 only) ----
+    if local_rank == 0:
+        _evaluate_and_save(args, trainer, lightning_model, data, devices)
+
+
+def _evaluate_and_save(args, trainer, lightning_model, data, devices):
+    """Load best checkpoint, predict on test set, compute loss, save artefacts."""
+    best_ckpt = trainer.checkpoint_callback.best_model_path
+    logger.info("Best checkpoint: %s", best_ckpt)
+
+    model = epifold.lighting.EpiFoldLightning.load_from_checkpoint(best_ckpt)
+    model.eval()
+
+    test_ds = data["test_ds"]
+    preds = lightning_model.predict_on_dataset(
+        test_ds, devices=[devices[0]] if devices else "cpu",
+    )
+    np.save(os.path.join(args.output_dir, "preds.npy"), preds)
+
+    # Compute test MSE
+    y = torch.stack([x[1] for x in test_ds]).detach().cpu().numpy()
+    test_mse = float(np.mean((preds - y) ** 2))
+    logger.info("Test MSE: %.6f", test_mse)
+
+    # Save splits
+    for name in ("train", "val", "test"):
+        data[f"{name}_df"].to_csv(
+            os.path.join(args.output_dir, f"{name}.csv.gz"),
+            index=False, compression="gzip",
+        )
+
+    logger.info("Done — outputs saved to %s", args.output_dir)
+
+
+def _setup_logging(output_dir: str, local_rank: int) -> None:
+    """Configure file + console logging (file only on rank 0)."""
+    root = logging.getLogger()
+    
+    # Remove existing handlers to avoid double logging
+    for h in list(root.handlers):
+        root.removeHandler(h)
+
+    root.setLevel(logging.INFO)
+    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+
+    if local_rank == 0:
+        fh = logging.FileHandler(os.path.join(output_dir, "train.log"))
+        fh.setFormatter(fmt)
+        root.addHandler(fh)
+
+        ch = logging.StreamHandler()
+        ch.setFormatter(fmt)
+        root.addHandler(ch)
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+def main():
+    """Parse CLI arguments and run training."""
+    args = parse_args()
+    run_training(args)
+
+
+if __name__ == "__main__":
+    main()

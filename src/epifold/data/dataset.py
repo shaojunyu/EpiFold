@@ -82,10 +82,8 @@ class ChromatinInteractionDataset(Dataset):
         ``'log2'``, ``'akita'``, or ``'orca'``.
     target_min_clip, target_max_clip : float, optional
         Value clipping bounds applied after normalisation.
-    akita_clip : float
-        Symmetric log(O/E) clip for Akita pipeline (default ``2.0``).
-    diagonal_offset : int
-        Number of near-diagonal diagonals to exclude (default ``0``).
+    akita_clip : float, optional
+        Symmetric bound for Akita log(O/E) values.
     orca_expected_npy : str or list[str], optional
         Pre-computed expected-values ``.npy`` for Orca pipeline.
     orca_downsample_to : int, optional
@@ -109,6 +107,9 @@ class ChromatinInteractionDataset(Dataset):
         Reject random windows whose diagonal NaN fraction exceeds this value.
     random_max_retries : int
         Maximum attempts to find a valid random window (default ``1000``).
+    use_chroms : list[str], optional
+        Restrict to these chromosomes.  In random mode, filters the bin
+        table; in fixed mode, filters ``intervals``.
     """
 
     VALID_NORMALIZATIONS = ("log2", "akita", "orca")
@@ -130,8 +131,7 @@ class ChromatinInteractionDataset(Dataset):
         target_min_clip: Optional[float] = None,
         target_max_clip: Optional[float] = None,
         # ---- akita-specific ----
-        akita_clip: float = 2.0,
-        diagonal_offset: int = 0,
+        akita_clip: float | None = 2.0,
         # ---- orca-specific ----
         orca_expected_npy: Optional[Union[str, list[str]]] = None,
         orca_downsample_to: Optional[int] = None,
@@ -147,6 +147,7 @@ class ChromatinInteractionDataset(Dataset):
         random_window_bins: Optional[int] = None,
         random_nan_ratio_threshold: Optional[float] = None,
         random_max_retries: int = 1000,
+        use_chroms: Optional[list[str]] = None,
     ):
         super().__init__()
 
@@ -185,7 +186,6 @@ class ChromatinInteractionDataset(Dataset):
         self.cool_files = cool_files
         self.resolution = resolution
         self.balance = balance
-        self.diagonal_offset = diagonal_offset
         self.genome = genome
         self.bigwig_files = bigwig_files
         self.target_crop_size = target_crop_size
@@ -204,6 +204,7 @@ class ChromatinInteractionDataset(Dataset):
         self.random_window_bins = random_window_bins
         self.random_nan_ratio_threshold = random_nan_ratio_threshold
         self.random_max_retries = random_max_retries
+        self.use_chroms = use_chroms
 
         # Whether in prediction mode (return input only, no label)
         self.prediction_mode = False
@@ -220,6 +221,19 @@ class ChromatinInteractionDataset(Dataset):
             self.random_samples_per_epoch = int(self.random_samples_per_epoch)
             self.random_window_bp = self.random_window_bins * int(self.resolution)
             self.random_bin_df = self.cool[0].bins()[:]
+            if self.use_chroms is not None:
+                self.random_bin_df = self.random_bin_df[
+                    self.random_bin_df["chrom"].isin(self.use_chroms)
+                ].reset_index(drop=True)
+                logger.info("Random mode restricted to chroms: %s", self.use_chroms)
+        else:
+            # Filter fixed intervals by use_chroms
+            if self.use_chroms is not None and self.intervals is not None:
+                self.intervals = self.intervals[
+                    self.intervals["chrom"].isin(self.use_chroms)
+                ].reset_index(drop=True)
+                logger.info("Fixed intervals restricted to chroms: %s (%d rows)",
+                            self.use_chroms, len(self.intervals))
 
     # ------------------------------------------------------------------
     # Initialisation helpers
@@ -315,6 +329,10 @@ class ChromatinInteractionDataset(Dataset):
             start = int(row["start"])
             end = start + self.random_window_bp
 
+            chrom_len = HG38_CHROM_SIZES[chrom]
+            if end > chrom_len:
+                continue
+
             mat = matrix_fetcher.fetch((chrom, start, end))
             diag = np.diag(mat)
             nan_ratio = float(np.isnan(diag).sum() / len(diag))
@@ -380,7 +398,6 @@ class ChromatinInteractionDataset(Dataset):
                 matrix = normalize_akita(
                     clr,
                     region,
-                    diagonal_offset=self.diagonal_offset,
                     clip=self.akita_clip,
                 )
 

@@ -96,13 +96,93 @@ class Conv1dTower(grelu.model.blocks.ConvTower):
             raise ValueError(
                 "input_seq_len must be specified to calculate output_seq_len"
             )
-        output_seq_len = self.input_seq_len
+        # Save training state and switch to eval mode to avoid BatchNorm issues with batch_size=1
+        was_training = self.training
+        self.eval()
         # generate a dummy input to calculate the output sequence length
-        dummy_input = torch.randn(1, self.in_channels, self.input_seq_len)
-        output = self(dummy_input)
-        output_seq_len = output.shape[-1]
+        with torch.no_grad():
+            dummy_input = torch.randn(1, self.in_channels, self.input_seq_len)
+            output = self(dummy_input)
+            output_seq_len = output.shape[-1]
+        # Restore training state
+        if was_training:
+            self.train()
         return output_seq_len
 
+class BottleneckConv2dBlock(nn.Module):
+    """
+    Bottleneck 2D residual block: channels → bottleneck_channels → channels.
+    Inspired by Orca's decoder design (64→32→64 with dilated convolutions).
+
+    Composed of two Conv2dBlocks:
+      1. Compress: channels → bottleneck_channels (with dilation)
+      2. Expand:   bottleneck_channels → channels (kernel_size=1, no dilation)
+    A residual connection wraps around both blocks.
+
+    Args:
+        channels: Number of input (and output) channels
+        bottleneck_ratio: Ratio to compress channels (e.g. 0.5 means half)
+        kernel_size: Kernel width for the compress convolution
+        dilation: Dilation for the compress convolution
+        act_func: Activation function name
+        dropout: Dropout probability
+        norm: If True, apply batch norm
+        order: Operation order string (same convention as Conv2dBlock)
+        symmetric: If True, symmetrize output
+    """
+
+    def __init__(
+        self,
+        channels: int,
+        bottleneck_ratio: float = 0.5,
+        kernel_size: int = 3,
+        dilation: int = 1,
+        act_func: str = "relu",
+        dropout: float = 0.0,
+        norm: bool = True,
+        order: str = "CDNRA",
+        symmetric: bool = False,
+    ) -> None:
+        super().__init__()
+        bottleneck_channels = max(1, int(channels * bottleneck_ratio))
+
+        # Conv2dBlock 1: compress channels with dilated conv (no residual inside)
+        self.compress_block = Conv2dBlock(
+            in_channels=channels,
+            out_channels=bottleneck_channels,
+            kernel_size=kernel_size,
+            dilation=dilation,
+            act_func=act_func,
+            dropout=dropout,
+            norm=norm,
+            residual=False,
+            order=order,
+            symmetric=False,
+        )
+
+        # Conv2dBlock 2: expand back to original channels (no residual inside)
+        self.expand_block = Conv2dBlock(
+            in_channels=bottleneck_channels,
+            out_channels=channels,
+            kernel_size=kernel_size,
+            dilation=1,
+            act_func=act_func,
+            dropout=dropout,
+            norm=norm,
+            residual=False,
+            order=order,
+            symmetric=False,
+        )
+
+        self.symmetric = Symmetric2d() if symmetric else None
+
+    def forward(self, x: Tensor) -> Tensor:
+        out = self.compress_block(x)
+        out = self.expand_block(out)
+        out = out + x  # residual connection
+        if self.symmetric:
+            out = self.symmetric(out)
+        return out
 
 class Conv2dBlock(nn.Module):
     """
@@ -246,6 +326,8 @@ class Conv2dTower(nn.Module):
         dropout: float = 0.0,
         order: str = "CDNRA",
         symmetric: bool = False,
+        bottleneck: bool = False,
+        bottleneck_ratio: float = 0.5,
     ):
         super().__init__()
         self.blocks = nn.ModuleList()
@@ -271,21 +353,37 @@ class Conv2dTower(nn.Module):
         out_channels = channel_init
         dilation = dilation_init
         for i in range(n_blocks):
-            self.blocks.append(
-                Conv2dBlock(
-                    in_channels=in_channels,
-                    out_channels=int(out_channels),
-                    kernel_size=kernel_size,
-                    dilation=int(dilation),
-                    act_func=act_func,
-                    norm=norm,
-                    residual=residual,
-                    dropout=dropout,
-                    order=order,
-                    padding=padding,
-                    symmetric=symmetric,
+            if bottleneck and in_channels == int(out_channels):
+                # Use bottleneck block when channels match (residual-friendly)
+                self.blocks.append(
+                    BottleneckConv2dBlock(
+                        channels=int(out_channels),
+                        bottleneck_ratio=bottleneck_ratio,
+                        kernel_size=kernel_size,
+                        dilation=int(dilation),
+                        act_func=act_func,
+                        dropout=dropout,
+                        norm=norm,
+                        order=order,
+                        symmetric=symmetric,
+                    )
                 )
-            )
+            else:
+                self.blocks.append(
+                    Conv2dBlock(
+                        in_channels=in_channels,
+                        out_channels=int(out_channels),
+                        kernel_size=kernel_size,
+                        dilation=int(dilation),
+                        act_func=act_func,
+                        norm=norm,
+                        residual=residual,
+                        dropout=dropout,
+                        order=order,
+                        padding=padding,
+                        symmetric=symmetric,
+                    )
+                )
 
             # Update receptive field
             self.receptive_field += (kernel_size - 1) * int(dilation)
