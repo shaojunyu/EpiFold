@@ -7,3 +7,4 @@ tmp/*
 checkpoints/
 results/
 .idea/
+paper/notebooks/akita/data/

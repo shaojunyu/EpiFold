@@ -56,7 +56,7 @@ def init_args() -> argparse.Namespace:
     parser.add_argument(
         "--only_autosomes",
         type=bool,
-        default=True,
+        default=False,
         help="whether to only use autosomes",
     )
     parser.add_argument(
@@ -86,6 +86,10 @@ def process_chromosome(chrom, mat, span_size, step_size, resolution, diag_zero_r
     diag = mat.fetch(chrom["name"]).diagonal()
 
     x = np.arange(0, chrom["length"], step_size)
+    # Snap starts to the nearest resolution boundary so that cooler
+    # always returns a matrix of exactly (span_size // resolution) bins.
+    x = (x // resolution) * resolution
+    x = np.unique(x)  # remove duplicates after snapping
     x = pd.DataFrame(
         {
             "chrom": chrom["name"],
@@ -97,9 +101,9 @@ def process_chromosome(chrom, mat, span_size, step_size, resolution, diag_zero_r
 
     x["diag_zero_rate"] = x["start"].apply(
         lambda start: (
-            diag[start // resolution : (start + span_size) // resolution] == 0
-        ).sum()
-        / (span_size // resolution)
+            (diag[start // resolution : (start + span_size) // resolution] == 0).sum()
+            / (span_size // resolution)
+        )
     )
 
     # filter out regions lower signal rate
@@ -163,7 +167,9 @@ if __name__ == "__main__":
     result = generate_dataset(args)
 
     if len(result["intervals"]) < args.min_intervals:
-        print(f"Warning: Only {len(result['intervals'])} intervals found, which is less than the minimum required ({args.min_intervals}). Skipping saving outputs.")
+        print(
+            f"Warning: Only {len(result['intervals'])} intervals found, which is less than the minimum required ({args.min_intervals}). Skipping saving outputs."
+        )
         exit(0)
 
     output_dir = args.output_dir
