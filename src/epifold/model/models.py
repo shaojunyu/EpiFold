@@ -61,6 +61,7 @@ class EpiFoldModel(nn.Module):
             "stem_channels": 128,
             "channel_init": 128,
             "dilation_mult": 1,
+            "dilation_cycle": None,
             "norm": True,
             "residual": True,
             "dropout": 0.05,

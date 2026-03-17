@@ -328,6 +328,7 @@ class Conv2dTower(nn.Module):
         symmetric: bool = False,
         bottleneck: bool = False,
         bottleneck_ratio: float = 0.5,
+        dilation_cycle: Optional[int] = None,
     ):
         super().__init__()
         self.blocks = nn.ModuleList()
@@ -393,7 +394,10 @@ class Conv2dTower(nn.Module):
             else:
                 in_channels = out_channels
                 out_channels = int(out_channels * channel_mult)
-                dilation = dilation * dilation_mult
+                if dilation_cycle is not None and (i + 1) % dilation_cycle == 0:
+                    dilation = dilation_init
+                else:
+                    dilation = dilation * dilation_mult
 
     def forward(self, x: Tensor) -> Tensor:
         for block in self.blocks:

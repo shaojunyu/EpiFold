@@ -4,10 +4,7 @@ import grelu.lightning.metrics
 import pytorch_lightning as pl
 import torch
 import numpy
-from .model.models import (
-    EpiFoldModel,
-    AkitaModel,
-)  # Assuming EpiFoldModel is defined in models.py
+from .model.models import EpiFoldModel
 from torch.utils.data import DataLoader
 import logging
 from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping
