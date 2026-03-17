@@ -128,7 +128,12 @@ class EpiFoldLightning(pl.LightningModule):
         # Checkpointing
         if self.train_params["checkpoint"] is True:
             checkpoint_callback = ModelCheckpoint(
-                monitor="val_loss", mode="min", save_last=True, save_top_k=5
+                monitor="val_loss",
+                mode="min",
+                save_last=True,
+                save_top_k=5,
+                filename="epoch={epoch}-step={step}-val_loss={val_loss:.4f}-val_pearson={val_pearson:.4f}",
+                auto_insert_metric_name=False,
             )
         elif isinstance(self.train_params["checkpoint"], dict):
             checkpoint_callback = ModelCheckpoint(**self.train_params["checkpoint"])
