@@ -1,4 +1,3 @@
-from turtle import forward
 import torch
 import torch.nn as nn
 from collections import OrderedDict
@@ -267,6 +266,7 @@ class EpiFoldModel(nn.Module):
         input_channels: int = 4,  # number of input channels, default is 4 for ATCG
         # chunk parameters
         chunk_size: int = 5_000,  # size of the chunk
+        overlap_size: int = 0,  # overlap size (bp) on each side of the chunk for encoder context
         embedding_dim: int = 256,  # size of the embedding for each chunk
         target_crop_size: int = 0,
         n_tasks: int = 1,  # number of tasks, default is 1
@@ -308,29 +308,22 @@ class EpiFoldModel(nn.Module):
         self.input_seq_len = input_seq_len
         self.input_channels = input_channels
         self.chunk_size = chunk_size
+        self.overlap_size = overlap_size
         self.embedding_dim = embedding_dim
         self.target_crop_size = target_crop_size
         self.n_tasks = n_tasks
         self.diagonal_offset = diagonal_offset
         self.use_symmetric2d = use_symmetric2d
 
+        # The encoder processes chunks of size chunk_size + 2*overlap_size.
+        # The full encoder output (including overlap tokens) is flattened and
+        # projected to embedding_dim by the proj layer.
+        encoder_chunk_size = chunk_size + 2 * overlap_size
+
         encoder_params["in_channels"] = input_channels
-        encoder_params["input_seq_len"] = chunk_size
+        encoder_params["input_seq_len"] = encoder_chunk_size
         self.seq_encoder = Conv1dTower(**encoder_params)
 
-        # self.proj = nn.Sequential(
-        #     nn.Linear(
-        #         in_features=self.seq_encoder.output_seq_len
-        #         * self.seq_encoder.out_channels,
-        #         out_features=512,
-        #     ),
-        #     nn.ReLU(),
-        #     nn.Linear(
-        #         in_features=512,
-        #         out_features=embedding_dim,
-        #     ),
-        #     # nn.ReLU(),
-        # )
         self.encoder_output_seq_len = (
             self.seq_encoder.output_seq_len * self.seq_encoder.out_channels
         )
@@ -373,12 +366,26 @@ class EpiFoldModel(nn.Module):
                 f"Input length {length} is not divisible by chunk size {self.chunk_size}"
             )
 
-        # 1. split input sequence into chunks
-        x = rearrange(
-            x,
-            "batch_size channels (n_chunk chunk_size) -> (batch_size n_chunk) channels chunk_size",
-            chunk_size=self.chunk_size,
-        )
+        n_chunks = length // self.chunk_size
+
+        # 1. split input sequence into chunks (with optional overlap)
+        if self.overlap_size > 0:
+            # Pad both ends with reflect padding to provide overlap context
+            x = F.pad(x, (self.overlap_size, self.overlap_size), mode="reflect")
+            # Use unfold to extract overlapping windows
+            # window size = chunk_size + 2 * overlap_size, stride = chunk_size
+            window_size = self.chunk_size + 2 * self.overlap_size
+            # x: (B, C, L+2*overlap) -> unfold -> (B, C, n_chunks, window_size)
+            x = x.unfold(dimension=2, size=window_size, step=self.chunk_size)
+            # -> (B*n_chunks, C, window_size)
+            x = rearrange(x, "b c n w -> (b n) c w")
+        else:
+            x = rearrange(
+                x,
+                "batch_size channels (n_chunk chunk_size) -> (batch_size n_chunk) channels chunk_size",
+                chunk_size=self.chunk_size,
+            )
+
         # 2. encode sequence chunks
         x = self.seq_encoder(x)
 
