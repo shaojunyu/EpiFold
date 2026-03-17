@@ -272,6 +272,8 @@ class EpiFoldModel(nn.Module):
         n_tasks: int = 1,  # number of tasks, default is 1
         diagonal_offset: int = 0,  # offset for the diagonal, used to ignore the first n diagonals.
         use_symmetric2d: bool = True,  # whether to use symmetric2d layer
+        rel_pos_dim: int = None,  # dim of rel pos embeddings. Defaults to transformer_params['n_pos_features']
+        max_rel_dist: int = 2000,  # maximum relative distance for embeddings
         encoder_params: dict = {
             "n_blocks": 9,
             "stem_kernel_size": 15,
@@ -351,8 +353,14 @@ class EpiFoldModel(nn.Module):
         else:
             self.symmetric2d = nn.Identity()
 
+        # Add relative positional encoding
+        self.rel_pos_dim = transformer_params.get("n_pos_features", 32) if rel_pos_dim is None else rel_pos_dim
+        self.max_rel_dist = max_rel_dist
+        if self.rel_pos_dim > 0:
+            self.rel_pos_emb = nn.Embedding(self.max_rel_dist, self.rel_pos_dim)
+
         # decoder
-        decoder_params["in_channels"] = embedding_dim * 2
+        decoder_params["in_channels"] = embedding_dim * 2 + self.rel_pos_dim
         decoder_tower = Conv2dTower(**decoder_params)
         decoder_head = nn.Conv2d(decoder_tower.out_channels, n_tasks, kernel_size=1)
         self.decoder = nn.Sequential(
@@ -411,8 +419,25 @@ class EpiFoldModel(nn.Module):
         x_i = x.reshape(B, C, L, 1).expand(B, C, L, L)
         # Create x_j (broadcast along columns): (batch, channels, 1, length) -> (batch, channels, length, length)
         x_j = x.reshape(B, C, 1, L).expand(B, C, L, L)
-        # Concatenate x_i and x_j: (batch, channels, length, length) -> (batch, channels*2, length, length)
-        x = torch.cat([x_i, x_j], dim=1)
+        
+        # Add relative positional embeddings if enabled
+        if self.rel_pos_dim > 0:
+            pos = torch.arange(L, device=x.device)
+            # Calculate absolute relative distance
+            rel_dist = torch.abs(pos.unsqueeze(0) - pos.unsqueeze(1))
+            # Clamp to max_rel_dist - 1
+            rel_dist = torch.clamp(rel_dist, max=self.max_rel_dist - 1)
+            
+            # Get embeddings: (L, L, rel_pos_dim)
+            rel_pos_features = self.rel_pos_emb(rel_dist)
+            # Shape to (batch, rel_pos_dim, L, L)
+            rel_pos_features = rel_pos_features.permute(2, 0, 1).unsqueeze(0).expand(B, -1, -1, -1)
+            
+            # Concatenate x_i, x_j, and rel_pos_features along channel dim
+            x = torch.cat([x_i, x_j, rel_pos_features], dim=1)
+        else:
+            # Concatenate x_i and x_j: (batch, channels, length, length) -> (batch, channels*2, length, length)
+            x = torch.cat([x_i, x_j], dim=1)
 
         # 6. Symmetric2d -> decoder -> Symmetric2d
         x = self.symmetric2d(x)
