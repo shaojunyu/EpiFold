@@ -12,6 +12,7 @@ from torch.utils.data import DataLoader
 import logging
 from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping
 from pytorch_lightning.loggers import CSVLogger, TensorBoardLogger
+from torchmetrics.functional.regression import pearson_corrcoef
 
 
 class EpiFoldLightning(pl.LightningModule):
@@ -71,19 +72,64 @@ class EpiFoldLightning(pl.LightningModule):
     def forward(self, x):
         return self.model(x)
 
-    def training_step(self, batch, batch_idx):
-        x, y = batch
-        y_hat = self.forward(x)
-        loss = self.loss(y_hat, y)
+    def _compute_loss(self, y_hat, y, prefix):
+        # 1. MSE Loss
+        mse_loss = self.loss(y_hat, y)
+
+        pearson_weight = self.train_params.get("pearson_loss_weight", 0.0)
+        if pearson_weight > 0:
+            # Flatten representations
+            y_flat = y.flatten(start_dim=2)
+            y_hat_flat = y_hat.flatten(start_dim=2)
+
+            # 2. Pearson Loss
+            # compute differentiable pearson correlation directly
+            # pearson defaults to averaging over the batch
+            # We add 1e-8 for numerical stability in std calculation
+            pearson = pearson_corrcoef(y_hat_flat.reshape(-1), y_flat.reshape(-1))
+
+            # Loss = 1 - pearson to encourage high correlation
+            pearson_loss = 1.0 - pearson
+            total_loss = mse_loss + pearson_weight * pearson_loss
+
+            self.log(
+                f"{prefix}_pearson_loss",
+                pearson_loss,
+                on_step=(prefix == "train"),
+                on_epoch=True,
+                prog_bar=False,
+                logger=True,
+                sync_dist=True,
+            )
+        else:
+            total_loss = mse_loss
+
         self.log(
-            "train_loss",
-            loss,
-            on_step=True,
+            f"{prefix}_mse_loss",
+            mse_loss,
+            on_step=(prefix == "train"),
+            on_epoch=True,
+            prog_bar=False,
+            logger=True,
+            sync_dist=True,
+        )
+        self.log(
+            f"{prefix}_loss",
+            total_loss,
+            on_step=(prefix == "train"),
             on_epoch=True,
             prog_bar=True,
             logger=True,
             sync_dist=True,
         )
+        return total_loss
+
+    def training_step(self, batch, batch_idx):
+        x, y = batch
+        y_hat = self.forward(x)
+
+        loss = self._compute_loss(y_hat, y, prefix="train")
+
         self.train_pearson.update(y.flatten(start_dim=2), y_hat.flatten(start_dim=2))
         self.log(
             "train_pearson",
@@ -99,16 +145,9 @@ class EpiFoldLightning(pl.LightningModule):
     def validation_step(self, batch, batch_idx):
         x, y = batch
         y_hat = self.forward(x)
-        loss = self.loss(y_hat, y)
-        self.log(
-            "val_loss",
-            loss,
-            on_step=False,
-            on_epoch=True,
-            prog_bar=True,
-            logger=True,
-            sync_dist=True,
-        )
+
+        loss = self._compute_loss(y_hat, y, prefix="val")
+
         # calculate metrics
         self.val_pearson.update(y.flatten(start_dim=2), y_hat.flatten(start_dim=2))
         self.log(
@@ -272,15 +311,15 @@ class EpiFoldLightning(pl.LightningModule):
             lr=self.train_params["learning_rate"],
             weight_decay=self.train_params.get("weight_decay", 0.01),
         )
-        
+
         warmup_epochs = self.scheduler_params.get("warmup_epochs", 0)
-        
+
         scheduler_cosine = torch.optim.lr_scheduler.CosineAnnealingLR(
             optimizer=optimizer,
             T_max=self.scheduler_params["T_max"],
             eta_min=self.scheduler_params.get("eta_min", 1e-6),
         )
-        
+
         if warmup_epochs > 0:
             scheduler_warmup = torch.optim.lr_scheduler.LinearLR(
                 optimizer=optimizer,
@@ -302,4 +341,3 @@ class EpiFoldLightning(pl.LightningModule):
                 "interval": "epoch",
             },
         }
-

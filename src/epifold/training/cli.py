@@ -104,6 +104,8 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--learning_rate", type=float, default=3e-4)
     train.add_argument("--weight_decay", type=float, default=0.01)
     train.add_argument("--gradient_clip_val", type=float, default=None)
+    train.add_argument("--pearson_loss_weight", type=float, default=0.0,
+                        help="Weight for the auxiliary Pearson correlation loss. Set to 0 to disable.")
     train.add_argument("--max_epochs", type=int, default=200)
     train.add_argument("--patience", type=int, default=15,
                         help="Early-stopping patience (epochs).")
