@@ -2,9 +2,11 @@ import torch
 import torch.nn as nn
 from collections import OrderedDict
 from einops import rearrange
-from .blocks import Conv2dTower, Conv1dTower
+from .blocks import Conv2dTower, Conv1dTower, SkipProjection, AttentionPool1d
+from grelu.model.layers import Activation
 import grelu.model.blocks
 from .layers import Symmetric2d
+from typing import Optional, List
 import torch.nn.functional as F
 
 
@@ -19,6 +21,12 @@ class EpiFoldModel(nn.Module):
         encoder_params: parameters for the encoder, passed to grelu.model.blocks.ConvTower
         transformer_params: parameters for the transformer, passed to grelu.model.blocks.TransformerTower
         decoder_params: parameters for the decoder, passed to epifold.blocks.Conv2dTower
+        unet_params: parameters for UNet-style skip connections. Encoder intermediate
+            features are fused with the transformer output at the 1D chunk-embedding
+            level (before pairwise 2D conversion).
+            skip_layers: which encoder blocks to capture. Supports negative
+                indexing (e.g. [-1, -3] = last and third-from-last block).
+            skip_act_func: activation for fusion (default: 'gelu')
     """
 
     def __init__(
@@ -28,7 +36,7 @@ class EpiFoldModel(nn.Module):
         # chunk parameters
         chunk_size: int = 5_000,  # size of the chunk
         overlap_size: int = 0,  # overlap size (bp) on each side of the chunk for encoder context
-        embedding_dim: int = 256,  # size of the embedding for each chunk
+        embedding_dim: int = 64,  # size of the embedding for each chunk
         target_crop_size: int = 0,
         n_tasks: int = 1,  # number of tasks, default is 1
         diagonal_offset: int = 0,  # offset for the diagonal, used to ignore the first n diagonals.
@@ -36,18 +44,20 @@ class EpiFoldModel(nn.Module):
         rel_pos_dim: int = None,  # dim of rel pos embeddings. Defaults to transformer_params['n_pos_features']
         max_rel_dist: int = 2000,  # maximum relative distance for embeddings
         encoder_params: dict = {
-            "n_blocks": 9,
+            "n_blocks": 11,
             "stem_kernel_size": 15,
-            "stem_channels": 64,
+            "stem_channels": 96,
             "channel_init": 64,
             "kernel_size": 5,
             "norm": True,
-            "pool_func": "attn",
+            "pool_func": "max",
             "pool_size": 2,
             "residual": True,
+            "act_func": "gelu",
+            "order": "ACNDR",
         },
         transformer_params: dict = {
-            "n_blocks": 1,
+            "n_blocks": 4,
             "n_heads": 8,
             "n_pos_features": 32,
             "key_len": 64,
@@ -57,15 +67,21 @@ class EpiFoldModel(nn.Module):
             "ff_dropout": 0.05,
         },
         decoder_params: dict = {
-            "n_blocks": 6,
+            "n_blocks": 7,
             "stem_channels": 128,
-            "channel_init": 128,
-            "dilation_mult": 1,
+            "stem_kernel_size": 3,
+            "channel_init": 64,
+            "kernel_size": 3,
+            "dilation_mult": 2,
             "dilation_cycle": None,
             "norm": True,
             "residual": True,
-            "dropout": 0.05,
-            "order": "CNDRA",
+            "act_func": "gelu",
+            "order": "ACNDR",
+        },
+        unet_params: Optional[dict] = {
+            "skip_layers": [5, 7, 9],
+            "skip_act_func": "gelu",
         },
     ) -> None:
         super(EpiFoldModel, self).__init__()
@@ -79,6 +95,18 @@ class EpiFoldModel(nn.Module):
         self.diagonal_offset = diagonal_offset
         self.use_symmetric2d = use_symmetric2d
 
+        # UNet skip connections (Borzoi-inspired)
+        # Copy dicts to avoid mutating default arguments
+        encoder_params = dict(encoder_params)
+        transformer_params = dict(transformer_params)
+        decoder_params = dict(decoder_params)
+
+        self.unet_enabled = (
+            unet_params is not None and len(unet_params.get("skip_layers", [])) > 0
+        )
+        if self.unet_enabled:
+            encoder_params["skip_layers"] = unet_params["skip_layers"]
+
         # The encoder processes chunks of size chunk_size + 2*overlap_size.
         # The full encoder output (including overlap tokens) is flattened and
         # projected to embedding_dim by the proj layer.
@@ -88,21 +116,24 @@ class EpiFoldModel(nn.Module):
         encoder_params["input_seq_len"] = encoder_chunk_size
         self.seq_encoder = Conv1dTower(**encoder_params)
 
-        self.encoder_output_seq_len = (
-            self.seq_encoder.output_seq_len * self.seq_encoder.out_channels
-        )
-        before_proj_dim = (
-            self.seq_encoder.output_seq_len * self.seq_encoder.out_channels
-        )
-        if before_proj_dim != embedding_dim:
-            self.proj = nn.Linear(
-                in_features=before_proj_dim,
-                out_features=embedding_dim,
+        # UNet skip projections: project encoder features to embedding_dim for 1D fusion
+        if self.unet_enabled:
+            skip_channels = self.seq_encoder.get_skip_channels()
+            self.skip_projections = nn.ModuleList(
+                [SkipProjection(ch, embedding_dim) for ch in skip_channels]
             )
+            self._skip_act_func = unet_params.get("skip_act_func", "gelu")
+
+        # Attention pooling + linear projection for chunk embeddings
+        self.encoder_out_channels = self.seq_encoder.out_channels
+        self.encoder_output_seq_len = (
+            self.encoder_out_channels
+        )  # kept for logging compat
+        self.pool = AttentionPool1d(self.encoder_out_channels)
+        if self.encoder_out_channels != embedding_dim:
+            self.proj = nn.Linear(self.encoder_out_channels, embedding_dim)
         else:
             self.proj = nn.Identity()
-
-        # self.proj = nn.AdaptiveMaxPool1d(output_size=embedding_dim)
 
         transformer_params["in_channels"] = embedding_dim
         self.transformer_tower = grelu.model.blocks.TransformerTower(
@@ -124,6 +155,11 @@ class EpiFoldModel(nn.Module):
         self.max_rel_dist = max_rel_dist
         if self.rel_pos_dim > 0:
             self.rel_pos_emb = nn.Embedding(self.max_rel_dist, self.rel_pos_dim)
+
+        # UNet fusion layer: fuse skip features with transformer output
+        if self.unet_enabled:
+            self.skip_fusion_norm = nn.LayerNorm(embedding_dim)
+            self.skip_fusion_act = Activation(self._skip_act_func)
 
         # decoder
         decoder_params["in_channels"] = embedding_dim * 2 + self.rel_pos_dim
@@ -160,23 +196,32 @@ class EpiFoldModel(nn.Module):
                 chunk_size=self.chunk_size,
             )
 
-        # 2. encode sequence chunks
-        x = self.seq_encoder(x)
+        # 2. encode sequence chunks (with optional skip features for UNet)
+        if self.unet_enabled:
+            x, skip_features = self.seq_encoder(x)
+        else:
+            x = self.seq_encoder(x)
 
-        # 3. flatten and project to embedding dim
-        x = rearrange(
-            x,
-            "(batch_size n_chunk) channels new_seq_len -> batch_size n_chunk (channels new_seq_len)",
-            batch_size=batch_size,
-            channels=self.seq_encoder.out_channels,
-        )
-        x = self.proj(x)
+        # 3. attention pool over sequence dim + project to embedding dim
+        x = self.pool(x)  # (B*n_chunks, out_channels)
+        x = x.view(batch_size, n_chunks, -1)  # (B, n_chunks, out_channels)
+        x = self.proj(x)  # (B, n_chunks, embedding_dim)
 
         # 4. transformer tower
         x = rearrange(
             x, "batch_size n_chunk embedding_dim -> batch_size embedding_dim n_chunk"
         )
         x = self.transformer_tower(x)  # (B, embedding_dim, n_chunk)
+
+        # 4.5 UNet fusion: add encoder skip features to transformer output
+        if self.unet_enabled:
+            for proj, skip_feat in zip(self.skip_projections, skip_features):
+                x = x + proj(skip_feat, batch_size, n_chunks)
+            # LayerNorm over embedding dim (permute to n_chunk last for LN)
+            x = x.permute(0, 2, 1)  # (B, n_chunk, embedding_dim)
+            x = self.skip_fusion_norm(x)
+            x = x.permute(0, 2, 1)  # (B, embedding_dim, n_chunk)
+            x = self.skip_fusion_act(x)
 
         # 5. generate feature pair embeddings, Optimized for GPU
         # Input: (batch, channels, length)

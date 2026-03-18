@@ -2,7 +2,7 @@ import grelu.model
 import grelu.model.blocks
 import torch
 from torch import nn, Tensor
-from typing import Optional, Union
+from typing import Optional, Union, List, cast
 import grelu
 from grelu.model.layers import Activation, Dropout
 from .layers import Symmetric2d
@@ -11,10 +11,30 @@ from .layers import Symmetric2d
 Conv1DBlock = grelu.model.blocks.ConvBlock
 
 
+class AttentionPool1d(nn.Module):
+    """Attention-weighted pooling over the sequence dimension.
+
+    Learns position-specific attention weights to produce a weighted
+    average of features across sequence positions.
+
+    Input: (B, C, L) -> Output: (B, C)
+    """
+
+    def __init__(self, in_channels: int):
+        super().__init__()
+        self.attention = nn.Linear(in_channels, 1)
+
+    def forward(self, x: Tensor) -> Tensor:
+        x_t = x.permute(0, 2, 1)  # (B, L, C)
+        attn_weights = torch.softmax(self.attention(x_t), dim=1)  # (B, L, 1)
+        return (x_t * attn_weights).sum(dim=1)  # (B, C)
+
+
 class Conv1dTower(grelu.model.blocks.ConvTower):
     """1D Convolutional tower. Adapted from relu.model.blocks.ConvTower with enhancements:
     - support for different input channels
     - support for calculating output sequence length
+    - support for returning low-level skip features (UNet-style)
     """
 
     def __init__(
@@ -22,13 +42,16 @@ class Conv1dTower(grelu.model.blocks.ConvTower):
         in_channels: int = 4,
         input_seq_len: Optional[int] = None,
         padding: Union[int, str] = "same",
+        skip_layers: Optional[List[int]] = None,
         **kwargs,
     ):
         """
-        I
         Args:
             input_seq_len: length of the input sequence
             in_channels: number of input channels
+            skip_layers: indices of encoder blocks whose outputs are returned
+                as low-level skip features for UNet-style fusion.
+                Supports negative indexing (e.g. -1 = last block, -3 = third from last).
             **kwargs: additional arguments to pass to grelu.model.blocks.ConvTower:
                 n_blocks: Number of convolutional blocks, including the stem
                 stem_channels: Number of channels in the stem,
@@ -56,17 +79,30 @@ class Conv1dTower(grelu.model.blocks.ConvTower):
         super().__init__(**kwargs)
         self.input_seq_len = input_seq_len
         self.in_channels = in_channels
+        # Resolve negative indices to positive
+        n_blocks = len(self.blocks)
+        self.skip_layers = [idx % n_blocks for idx in (skip_layers or [])]
+        self._skip_set = set(self.skip_layers)
+
+        # Enable return_pre_pool on skip-layer blocks so we capture
+        # higher-resolution features before pooling for UNet fusion.
+        for idx in self.skip_layers:
+            block = self.blocks[idx]
+            if hasattr(block, "return_pre_pool"):
+                object.__setattr__(block, "return_pre_pool", True)
 
         # Change the input channels of the model to include the epigenomic signals
         if self.in_channels > 4:
-            old_layer = self.blocks[0].conv
+            old_layer = cast(nn.Conv1d, self.blocks[0].conv)
             new_layer = torch.nn.Conv1d(
                 in_channels=in_channels,
                 out_channels=old_layer.out_channels,
-                kernel_size=old_layer.kernel_size,
-                stride=old_layer.stride,
-                padding=old_layer.padding,
-                dilation=old_layer.dilation,
+                kernel_size=old_layer.kernel_size[0],
+                stride=old_layer.stride[0],
+                padding=old_layer.padding[0]
+                if isinstance(old_layer.padding, tuple)
+                else old_layer.padding,
+                dilation=old_layer.dilation[0],
                 bias=old_layer.bias is not None,
             )
             # transfer the weights from the old conv layer to the new conv layer
@@ -85,7 +121,38 @@ class Conv1dTower(grelu.model.blocks.ConvTower):
 
         # update the padding
         for block in self.blocks:
-            block.conv.padding = padding
+            conv = cast(nn.Conv1d, block.conv)
+            conv.padding = padding  # type: ignore[assignment]
+
+    def forward(self, x: Tensor) -> Union[Tensor, tuple]:
+        """Forward pass. Returns (output, skip_features) if skip_layers is set.
+
+        Skip features are captured *before* pooling (via return_pre_pool)
+        to preserve higher spatial resolution for UNet-style fusion.
+        """
+        skips = []
+        for i, block in enumerate(self.blocks):
+            out = block(x)
+            if i in self._skip_set:
+                # ConvBlock with return_pre_pool=True returns (pooled, pre_pool)
+                if isinstance(out, tuple):
+                    x, pre_pool = out
+                    skips.append(pre_pool)
+                else:
+                    # Stem or blocks without pooling — use output directly
+                    x = out
+                    skips.append(out)
+            else:
+                x = out
+        if self.skip_layers:
+            return x, skips
+        return x
+
+    def get_skip_channels(self) -> List[int]:
+        """Return the output channels at each skip layer."""
+        return [
+            cast(nn.Conv1d, self.blocks[i].conv).out_channels for i in self.skip_layers
+        ]
 
     @property
     def output_seq_len(self) -> int:
@@ -103,11 +170,51 @@ class Conv1dTower(grelu.model.blocks.ConvTower):
         with torch.no_grad():
             dummy_input = torch.randn(1, self.in_channels, self.input_seq_len)
             output = self(dummy_input)
+            if isinstance(output, tuple):
+                output = output[0]
             output_seq_len = output.shape[-1]
         # Restore training state
         if was_training:
             self.train()
         return output_seq_len
+
+
+class SkipProjection(nn.Module):
+    """Project per-chunk 1D encoder skip features to chunk-level embeddings.
+
+    Pipeline: AttentionPool1d -> Linear -> (B, embedding_dim, n_chunks).
+    Used to bring low-level encoder features into the transformer output
+    space for UNet-style fusion before 2D pairwise conversion.
+
+    Args:
+        in_channels: Number of channels in the 1D encoder skip feature
+        embedding_dim: Target embedding dimension (should match transformer output)
+    """
+
+    def __init__(self, in_channels: int, embedding_dim: int):
+        super().__init__()
+        self.pool = AttentionPool1d(in_channels)
+        self.proj = nn.Linear(in_channels, embedding_dim)
+        self.norm = nn.LayerNorm(embedding_dim)
+
+    def forward(self, x: Tensor, batch_size: int, n_chunks: int) -> Tensor:
+        """Project 1D per-chunk features to chunk-level embeddings.
+
+        Args:
+            x: (B*n_chunks, C, L) encoder skip feature
+            batch_size: batch size B
+            n_chunks: number of chunks
+
+        Returns:
+            (B, embedding_dim, n_chunks) projected feature
+        """
+        x = self.pool(x)  # (B*n_chunks, C)
+        x = x.view(batch_size, n_chunks, -1)  # (B, n_chunks, C)
+        x = self.proj(x)  # (B, n_chunks, embedding_dim)
+        x = self.norm(x)  # (B, n_chunks, embedding_dim)
+        x = x.permute(0, 2, 1)  # (B, embedding_dim, n_chunks)
+        return x
+
 
 class BottleneckConv2dBlock(nn.Module):
     """
@@ -184,6 +291,7 @@ class BottleneckConv2dBlock(nn.Module):
             out = self.symmetric(out)
         return out
 
+
 class Conv2dBlock(nn.Module):
     """
     2D Convolutional layer followed by optional activation and pooling.
@@ -238,7 +346,7 @@ class Conv2dBlock(nn.Module):
             "The string supplied in order must contain one occurrence each of A, C, D, N and R."
         )
         self.order = order
-        self.residual = residual
+        self.residual: Union[bool, nn.Module] = residual
         self.symmetric = Symmetric2d() if symmetric else None
 
         # normalization layer
@@ -288,7 +396,7 @@ class Conv2dBlock(nn.Module):
             Output tensor
         """
         if self.residual:
-            x_input = self.residual(x)
+            x_input = self.residual(x)  # type: ignore[operator]
 
         for layer in self.order:
             if layer == "C":
