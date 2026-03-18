@@ -520,7 +520,7 @@ def main():
         f"Encoder receptive field: {lighting_model.model.seq_encoder.receptive_field}"
     )
     logger.info(
-        f"Decoder receptive field: {lighting_model.model.decoder.tower.receptive_field}"
+        f"Decoder receptive field: {lighting_model.model.decoder_tower.receptive_field}"
     )
     logger.info(
         f"Embedding length for each chunk before projection: {lighting_model.model.encoder_output_seq_len}"

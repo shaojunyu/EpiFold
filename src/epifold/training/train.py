@@ -35,12 +35,12 @@ logger = logging.getLogger(__name__)
 # Dataset construction
 # ---------------------------------------------------------------------------
 
+
 def _normalise_chroms(df: pd.DataFrame) -> pd.DataFrame:
     """Ensure ``chrom`` column has ``chr`` prefix."""
     df = df.copy()
     df["chrom"] = (
-        df["chrom"].astype(str)
-        .apply(lambda c: c if c.startswith("chr") else f"chr{c}")
+        df["chrom"].astype(str).apply(lambda c: c if c.startswith("chr") else f"chr{c}")
     )
     return df
 
@@ -52,9 +52,7 @@ def _resolve_chrom_splits(args: Namespace) -> tuple[list[str], list[str]]:
     if args.use_fold is not None:
         fold_cfg = five_fold_config(args.use_fold)
         return fold_cfg["val_chroms"], fold_cfg["test_chroms"]
-    raise ValueError(
-        "Must provide either --val_chroms + --test_chroms, or --use_fold."
-    )
+    raise ValueError("Must provide either --val_chroms + --test_chroms, or --use_fold.")
 
 
 def build_datasets(
@@ -114,7 +112,9 @@ def build_datasets(
                 f"found sizes: {lengths.unique().tolist()}"
             )
 
-        train_df = intervals[~intervals["chrom"].isin(val_chroms + test_chroms)].reset_index(drop=True)
+        train_df = intervals[
+            ~intervals["chrom"].isin(val_chroms + test_chroms)
+        ].reset_index(drop=True)
         val_df = intervals[intervals["chrom"].isin(val_chroms)].reset_index(drop=True)
         test_df = intervals[intervals["chrom"].isin(test_chroms)].reset_index(drop=True)
 
@@ -126,8 +126,12 @@ def build_datasets(
             dataset_name="train",
             **shared_kwargs,
         )
-        val_ds = ChromatinInteractionDataset(intervals=val_df, dataset_name="val", **shared_kwargs)
-        test_ds = ChromatinInteractionDataset(intervals=test_df, dataset_name="test", **shared_kwargs)
+        val_ds = ChromatinInteractionDataset(
+            intervals=val_df, dataset_name="val", **shared_kwargs
+        )
+        test_ds = ChromatinInteractionDataset(
+            intervals=test_df, dataset_name="test", **shared_kwargs
+        )
 
     else:
         # ---- Random-mode: no intervals file ----
@@ -156,7 +160,9 @@ def build_datasets(
             rc_prob=args.rc_prob,
             shift_prob=args.shift_prob,
             max_seq_shift=args.max_seq_shift,
-            random_samples_per_epoch=int(args.random_samples_per_epoch * 0.2), # 20% validation
+            random_samples_per_epoch=int(
+                args.random_samples_per_epoch * 0.2
+            ),  # 20% validation
             random_window_bins=random_window_bins,
             random_nan_ratio_threshold=args.random_nan_threshold,
             use_chroms=val_chroms,
@@ -168,7 +174,9 @@ def build_datasets(
             rc_prob=args.rc_prob,
             shift_prob=args.shift_prob,
             max_seq_shift=args.max_seq_shift,
-            random_samples_per_epoch=int(args.random_samples_per_epoch * 0.2), # 20% test
+            random_samples_per_epoch=int(
+                args.random_samples_per_epoch * 0.2
+            ),  # 20% test
             random_window_bins=random_window_bins,
             random_nan_ratio_threshold=args.random_nan_threshold,
             use_chroms=test_chroms,
@@ -178,13 +186,20 @@ def build_datasets(
 
     logger.info(
         "Split sizes — train: %d, val: %d, test: %d",
-        len(train_ds), len(val_ds), len(test_ds),
+        len(train_ds),
+        len(val_ds),
+        len(test_ds),
     )
 
     return dict(
-        train_ds=train_ds, val_ds=val_ds, test_ds=test_ds,
-        train_df=train_df, val_df=val_df, test_df=test_df,
-        val_chroms=val_chroms, test_chroms=test_chroms,
+        train_ds=train_ds,
+        val_ds=val_ds,
+        test_ds=test_ds,
+        train_df=train_df,
+        val_df=val_df,
+        test_df=test_df,
+        val_chroms=val_chroms,
+        test_chroms=test_chroms,
     )
 
 
@@ -275,7 +290,9 @@ def build_model(args: Namespace, train_ds: ChromatinInteractionDataset):
     if args.model_params:
         with open(args.model_params) as f:
             model_params.update(yaml.safe_load(f))
-        shutil.copy2(args.model_params, os.path.join(args.output_dir, "model_params.yaml"))
+        shutil.copy2(
+            args.model_params, os.path.join(args.output_dir, "model_params.yaml")
+        )
 
     train_params = dict(
         batch_size=args.batch_size,
@@ -313,6 +330,7 @@ def build_model(args: Namespace, train_ds: ChromatinInteractionDataset):
 # Training loop
 # ---------------------------------------------------------------------------
 
+
 def run_training(args: Namespace) -> None:
     """Full training pipeline: build → train → predict → save."""
     pl.seed_everything(args.seed, workers=True)
@@ -322,7 +340,11 @@ def run_training(args: Namespace) -> None:
     local_rank = int(os.environ.get("LOCAL_RANK", 0))
     _setup_logging(args.output_dir, local_rank, args.verbose)
     logger.info("Hostname: %s", os.uname().nodename)
-    logger.info("GPU: %s × %d", torch.cuda.get_device_name(local_rank), torch.cuda.device_count())
+    logger.info(
+        "GPU: %s × %d",
+        torch.cuda.get_device_name(local_rank),
+        torch.cuda.device_count(),
+    )
     logger.info("Args: %s", args)
 
     # ---- datasets ----
@@ -336,7 +358,7 @@ def run_training(args: Namespace) -> None:
     with open(os.path.join(args.output_dir, "model.txt"), "w") as f:
         f.write(str(lightning_model))
     logger.info("Encoder RF: %s", lightning_model.model.seq_encoder.receptive_field)
-    logger.info("Decoder RF: %s", lightning_model.model.decoder.tower.receptive_field)
+    logger.info("Decoder RF: %s", lightning_model.model.decoder_tower.receptive_field)
     logger.info(
         f"Embedding length for each chunk before projection: {lightning_model.model.encoder_output_seq_len}"
     )
@@ -361,7 +383,8 @@ def _evaluate_and_save(args, trainer, lightning_model, data, devices):
 
     test_ds = data["test_ds"]
     preds = lightning_model.predict_on_dataset(
-        test_ds, devices=[devices[0]] if devices else "cpu",
+        test_ds,
+        devices=[devices[0]] if devices else "cpu",
     )
     np.save(os.path.join(args.output_dir, "preds.npy"), preds)
 
@@ -374,7 +397,8 @@ def _evaluate_and_save(args, trainer, lightning_model, data, devices):
     for name in ("train", "val", "test"):
         data[f"{name}_df"].to_csv(
             os.path.join(args.output_dir, f"{name}.csv.gz"),
-            index=False, compression="gzip",
+            index=False,
+            compression="gzip",
         )
 
     logger.info("Done — outputs saved to %s", args.output_dir)
@@ -383,7 +407,7 @@ def _evaluate_and_save(args, trainer, lightning_model, data, devices):
 def _setup_logging(output_dir: str, local_rank: int, verbose: bool) -> None:
     """Configure file + console logging (file only on rank 0)."""
     root = logging.getLogger()
-    
+
     # Remove existing handlers to avoid double logging
     for h in list(root.handlers):
         root.removeHandler(h)
@@ -412,6 +436,7 @@ def _setup_logging(output_dir: str, local_rank: int, verbose: bool) -> None:
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
+
 
 def main():
     """Parse CLI arguments and run training."""

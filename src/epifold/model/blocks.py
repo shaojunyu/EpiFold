@@ -79,9 +79,9 @@ class Conv1dTower(grelu.model.blocks.ConvTower):
         super().__init__(**kwargs)
         self.input_seq_len = input_seq_len
         self.in_channels = in_channels
-        # Resolve negative indices to positive
+        # Resolve negative indices to positive and sort to match forward iteration order
         n_blocks = len(self.blocks)
-        self.skip_layers = [idx % n_blocks for idx in (skip_layers or [])]
+        self.skip_layers = sorted([idx % n_blocks for idx in (skip_layers or [])])
         self._skip_set = set(self.skip_layers)
 
         # Enable return_pre_pool on skip-layer blocks so we capture
@@ -214,6 +214,51 @@ class SkipProjection(nn.Module):
         x = self.norm(x)  # (B, n_chunks, embedding_dim)
         x = x.permute(0, 2, 1)  # (B, embedding_dim, n_chunks)
         return x
+
+
+class SkipProjection2d(nn.Module):
+    """Project per-chunk 1D encoder skip features to 2D pairwise feature maps.
+
+    Pipeline: AttentionPool1d → Linear → outer concat → (B, 2*proj_dim, n, n).
+    Used to bring encoder skip features into the 2D decoder space for
+    UNet-style fusion at the decoder head.
+
+    Args:
+        in_channels: Number of channels in the 1D encoder skip feature
+        proj_dim: Projection dimension for each chunk before outer product
+    """
+
+    def __init__(self, in_channels: int, proj_dim: int):
+        super().__init__()
+        self.pool = AttentionPool1d(in_channels)
+        self.proj = nn.Linear(in_channels, proj_dim)
+        self.norm = nn.LayerNorm(proj_dim)
+
+    @property
+    def out_channels(self) -> int:
+        return self.proj.out_features * 2
+
+    def forward(self, x: Tensor, batch_size: int, n_chunks: int) -> Tensor:
+        """Project 1D per-chunk features to 2D pairwise feature maps.
+
+        Args:
+            x: (B*n_chunks, C, L) encoder skip feature
+            batch_size: batch size B
+            n_chunks: number of chunks
+
+        Returns:
+            (B, 2*proj_dim, n_chunks, n_chunks) 2D feature map
+        """
+        x = self.pool(x)  # (B*n_chunks, C)
+        x = x.view(batch_size, n_chunks, -1)  # (B, n_chunks, C)
+        x = self.proj(x)  # (B, n_chunks, proj_dim)
+        x = self.norm(x)  # (B, n_chunks, proj_dim)
+        # outer concat: (B, n, D) -> (B, 2D, n, n)
+        x = x.permute(0, 2, 1)  # (B, proj_dim, n_chunks)
+        B, D, N = x.shape
+        x_i = x.unsqueeze(3).expand(B, D, N, N)  # (B, D, N, 1) -> (B, D, N, N)
+        x_j = x.unsqueeze(2).expand(B, D, N, N)  # (B, D, 1, N) -> (B, D, N, N)
+        return torch.cat([x_i, x_j], dim=1)  # (B, 2D, N, N)
 
 
 class BottleneckConv2dBlock(nn.Module):
