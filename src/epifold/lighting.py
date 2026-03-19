@@ -111,11 +111,11 @@ class EpiFoldLightning(pl.LightningModule):
             sync_dist=True,
         )
         self.log(
-            f"{prefix}_loss",
+            f"{prefix}_2d_loss",
             total_loss,
             on_step=(prefix == "train"),
             on_epoch=True,
-            prog_bar=True,
+            prog_bar=False,
             logger=True,
             sync_dist=True,
         )
@@ -125,7 +125,7 @@ class EpiFoldLightning(pl.LightningModule):
         if len(batch) == 3:
             x, y, y_1d = batch
             y_hat, y_hat_1d = self.forward(x)
-            loss = self._compute_loss(y_hat, y, prefix="train")
+            loss_2d = self._compute_loss(y_hat, y, prefix="train")
 
             # 1D auxiliary loss
             import torch.nn.functional as F
@@ -139,11 +139,21 @@ class EpiFoldLightning(pl.LightningModule):
                 logger=True,
                 sync_dist=True,
             )
-            loss = loss + loss_1d
+            loss = loss_2d + loss_1d
         else:
             x, y = batch
             y_hat = self.forward(x)
             loss = self._compute_loss(y_hat, y, prefix="train")
+
+        self.log(
+            "train_loss",
+            loss,
+            on_step=True,
+            on_epoch=True,
+            prog_bar=True,
+            logger=True,
+            sync_dist=True,
+        )
 
         self.train_pearson.update(y.flatten(start_dim=2), y_hat.flatten(start_dim=2))
         self.log(
@@ -161,7 +171,7 @@ class EpiFoldLightning(pl.LightningModule):
         if len(batch) == 3:
             x, y, y_1d = batch
             y_hat, y_hat_1d = self.forward(x)
-            loss = self._compute_loss(y_hat, y, prefix="val")
+            loss_2d = self._compute_loss(y_hat, y, prefix="val")
 
             # 1D auxiliary loss
             import torch.nn.functional as F
@@ -170,11 +180,21 @@ class EpiFoldLightning(pl.LightningModule):
             self.log(
                 "val_aux_1d_loss", loss_1d, on_step=False, on_epoch=True, sync_dist=True
             )
-            loss = loss + loss_1d
+            loss = loss_2d + loss_1d
         else:
             x, y = batch
             y_hat = self.forward(x)
             loss = self._compute_loss(y_hat, y, prefix="val")
+
+        self.log(
+            "val_loss",
+            loss,
+            on_step=False,
+            on_epoch=True,
+            prog_bar=True,
+            logger=True,
+            sync_dist=True,
+        )
 
         # calculate metrics
         self.val_pearson.update(y.flatten(start_dim=2), y_hat.flatten(start_dim=2))
