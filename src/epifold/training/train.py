@@ -374,8 +374,8 @@ def run_training(args: Namespace) -> None:
     logger.info("Training complete")
 
     # ---- evaluate on test set (rank 0 only) ----
-    if local_rank == 0:
-        _evaluate_and_save(args, trainer, lightning_model, data, devices)
+    # if local_rank == 0:
+    # _evaluate_and_save(args, trainer, lightning_model, data, devices)
 
 
 def _evaluate_and_save(args, trainer, lightning_model, data, devices):

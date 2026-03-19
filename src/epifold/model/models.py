@@ -85,10 +85,7 @@ class EpiFoldModel(nn.Module):
             "act_func": "gelu",
             "order": "ACNDR",
         },
-        unet_params: Optional[dict] = {
-            "skip_layers": [5, 7, 9],
-            "skip_act_func": "gelu",
-        },
+        unet_params: Optional[dict] = None,
     ) -> None:
         super(EpiFoldModel, self).__init__()
         self.input_seq_len = input_seq_len
@@ -189,6 +186,9 @@ class EpiFoldModel(nn.Module):
 
         if self.num_1d_features > 0:
             self.head_1d = nn.Sequential(
+                nn.Conv1d(embedding_dim, embedding_dim, kernel_size=1),
+                nn.BatchNorm1d(embedding_dim),
+                Activation("gelu"),
                 nn.Conv1d(embedding_dim, self.num_1d_features, kernel_size=1),
                 nn.Sigmoid(),
             )
