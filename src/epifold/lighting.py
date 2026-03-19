@@ -110,15 +110,6 @@ class EpiFoldLightning(pl.LightningModule):
             logger=True,
             sync_dist=True,
         )
-        self.log(
-            f"{prefix}_2d_loss",
-            total_loss,
-            on_step=(prefix == "train"),
-            on_epoch=True,
-            prog_bar=False,
-            logger=True,
-            sync_dist=True,
-        )
         return total_loss
 
     def training_step(self, batch, batch_idx):
