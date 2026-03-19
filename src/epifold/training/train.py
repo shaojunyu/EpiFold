@@ -27,6 +27,7 @@ import epifold.lighting
 from epifold.data.dataset import ChromatinInteractionDataset
 from epifold.training.cli import parse_args
 from epifold.utils import five_fold_config
+from pytorch_lightning.utilities.model_summary.model_summary import summarize
 
 logger = logging.getLogger(__name__)
 
@@ -362,12 +363,16 @@ def run_training(args: Namespace) -> None:
     # Log model info
     with open(os.path.join(args.output_dir, "model.txt"), "w") as f:
         f.write(str(lightning_model))
-    logger.info("Encoder RF: %s", lightning_model.model.seq_encoder.receptive_field)
-    logger.info("Decoder RF: %s", lightning_model.model.decoder_tower.receptive_field)
-    logger.info(
-        f"Embedding length for each chunk before projection: {lightning_model.model.encoder_output_seq_len}"
-    )
 
+    logger.info("Encoder RF: %s", lightning_model.model.seq_encoder.receptive_field)
+    decoder_tower = (
+        getattr(lightning_model.model, "decoder_tower", None)
+        or lightning_model.model.decoder.tower
+    )
+    logger.info("Decoder RF: %s", decoder_tower.receptive_field)
+
+    summary = summarize(lightning_model, max_depth=1)
+    logger.info("\n%s", summary)
     # ---- train ----
     logger.info("Starting training")
     trainer = lightning_model.train_on_dataset(train_ds, val_ds)

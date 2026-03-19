@@ -128,16 +128,20 @@ class EpiFoldModel(nn.Module):
             )
             self._skip_act_func = unet_params.get("skip_act_func", "gelu")
 
-        # Attention pooling + linear projection for chunk embeddings
+        # Chunk embedding projection
         self.encoder_out_channels = self.seq_encoder.out_channels
-        self.encoder_output_seq_len = (
-            self.encoder_out_channels
-        )  # kept for logging compat
-        self.pool = AttentionPool1d(self.encoder_out_channels)
-        if self.encoder_out_channels != embedding_dim:
-            self.proj = nn.Linear(self.encoder_out_channels, embedding_dim)
+        if self.unet_enabled:
+            # UNet mode: attention pooling + linear projection
+            self.pool = AttentionPool1d(self.encoder_out_channels)
+            if self.encoder_out_channels != embedding_dim:
+                self.proj = nn.Linear(self.encoder_out_channels, embedding_dim)
+            else:
+                self.proj = nn.Identity()
         else:
-            self.proj = nn.Identity()
+            # Default (Mar17): flatten encoder output + linear projection
+            encoder_output_seq_len = self.seq_encoder.output_seq_len
+            encoder_flat_dim = self.encoder_out_channels * encoder_output_seq_len
+            self.proj = nn.Linear(encoder_flat_dim, embedding_dim)
 
         transformer_params["in_channels"] = embedding_dim
         self.transformer_tower = grelu.model.blocks.TransformerTower(
@@ -167,22 +171,38 @@ class EpiFoldModel(nn.Module):
 
         # decoder
         decoder_params["in_channels"] = embedding_dim * 2 + self.rel_pos_dim
-        self.decoder_tower = Conv2dTower(**decoder_params)
-
-        self.decoder_skip_enabled = len(self.decoder_tower.skip_layers) > 0
-        if self.decoder_skip_enabled:
-            skip_2d_channels = self.decoder_tower.get_skip_channels()
-            head_in = self.decoder_tower.out_channels + sum(skip_2d_channels)
+        if self.unet_enabled:
+            # UNet mode: separate tower + complex head (with optional decoder skips)
+            self.decoder_tower = Conv2dTower(**decoder_params)
+            self.decoder_skip_enabled = len(self.decoder_tower.skip_layers) > 0
+            if self.decoder_skip_enabled:
+                skip_2d_channels = self.decoder_tower.get_skip_channels()
+                head_in = self.decoder_tower.out_channels + sum(skip_2d_channels)
+            else:
+                head_in = self.decoder_tower.out_channels
+            head_mid = head_in // 2
+            self.decoder_head = nn.Sequential(
+                nn.Conv2d(head_in, head_mid, kernel_size=1),
+                nn.BatchNorm2d(head_mid),
+                Activation("gelu"),
+                nn.Conv2d(head_mid, n_tasks, kernel_size=1),
+            )
         else:
-            head_in = self.decoder_tower.out_channels
-
-        head_mid = head_in // 2
-        self.decoder_head = nn.Sequential(
-            nn.Conv2d(head_in, head_mid, kernel_size=1),
-            nn.BatchNorm2d(head_mid),
-            Activation("gelu"),
-            nn.Conv2d(head_mid, n_tasks, kernel_size=1),
-        )
+            # Default (Mar17): Sequential(tower, head) with simple Conv2d head
+            decoder_tower = Conv2dTower(**decoder_params)
+            self.decoder = nn.Sequential(
+                OrderedDict(
+                    [
+                        ("tower", decoder_tower),
+                        (
+                            "head",
+                            nn.Conv2d(
+                                decoder_tower.out_channels, n_tasks, kernel_size=1
+                            ),
+                        ),
+                    ]
+                )
+            )
 
         if self.num_1d_features > 0:
             self.head_1d = nn.Sequential(
@@ -226,9 +246,12 @@ class EpiFoldModel(nn.Module):
         else:
             x = self.seq_encoder(x)
 
-        # 3. attention pool over sequence dim + project to embedding dim
-        x = self.pool(x)  # (B*n_chunks, out_channels)
-        x = x.view(batch_size, n_chunks, -1)  # (B, n_chunks, out_channels)
+        # 3. pool/flatten + project to embedding dim
+        if self.unet_enabled:
+            x = self.pool(x)  # (B*n_chunks, out_channels)
+        else:
+            x = x.flatten(1)  # (B*n_chunks, out_channels * seq_len)
+        x = x.view(batch_size, n_chunks, -1)  # (B, n_chunks, D)
         x = self.proj(x)  # (B, n_chunks, embedding_dim)
 
         # 4. transformer tower
@@ -281,15 +304,17 @@ class EpiFoldModel(nn.Module):
             # Concatenate x_i and x_j: (batch, channels, length, length) -> (batch, channels*2, length, length)
             x = torch.cat([x_i, x_j], dim=1)
 
-        # 6. Symmetric2d -> decoder tower -> Symmetric2d
+        # 6. Symmetric2d -> decoder -> Symmetric2d
         x = self.symmetric2d(x)
-        if self.decoder_skip_enabled:
-            x, decoder_skips = self.decoder_tower(x)
-            x = torch.cat([x] + decoder_skips, dim=1)
+        if self.unet_enabled:
+            if self.decoder_skip_enabled:
+                x, decoder_skips = self.decoder_tower(x)
+                x = torch.cat([x] + decoder_skips, dim=1)
+            else:
+                x = self.decoder_tower(x)
+            x = self.decoder_head(x)
         else:
-            x = self.decoder_tower(x)  # (batch, tower_out_channels, n, n)
-
-        x = self.decoder_head(x)  # (batch, n_tasks, n, n)
+            x = self.decoder(x)  # Mar17: Sequential(tower, head)
         x = self.symmetric2d(x)
 
         # crop output

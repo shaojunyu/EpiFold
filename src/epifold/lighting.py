@@ -269,6 +269,7 @@ class EpiFoldLightning(pl.LightningModule):
             accumulate_grad_batches=self.train_params["accumulate_grad_batches"]
             if "accumulate_grad_batches" in self.train_params
             else 1,
+            enable_model_summary=False,
         )
         if self.train_params.get("train_sampler_size", None) is not None:
             sampler = torch.utils.data.RandomSampler(
