@@ -94,6 +94,8 @@ def build_datasets(
         akita_clip=args.akita_clip,
         orca_expected_npy=args.orca_expected_npy,
         orca_downsample_to=args.orca_downsample_to,
+        orca_aux_bed_file=args.orca_aux_bed_file,
+        orca_aux_features_file=args.orca_aux_features_file,
         cnv_file=args.cnv_file,
         cnv_log_transform=args.cnv_log_transform,
         verbose=args.verbose,
@@ -269,6 +271,8 @@ def build_model(args: Namespace, train_ds: ChromatinInteractionDataset):
         akita_clip=args.akita_clip,
         orca_expected_npy=args.orca_expected_npy,
         orca_downsample_to=args.orca_downsample_to,
+        orca_aux_bed_file=args.orca_aux_bed_file,
+        orca_aux_features_file=args.orca_aux_features_file,
         augmentation=dict(
             rc_prob=args.rc_prob,
             shift_prob=args.shift_prob,
@@ -283,6 +287,7 @@ def build_model(args: Namespace, train_ds: ChromatinInteractionDataset):
         chunk_size=train_ds.resolution,
         target_crop_size=args.target_crop_size,
         n_tasks=len(args.cool_files),
+        num_1d_features=args.num_1d_features,
         **_DEFAULT_MODEL_PARAMS,
     )
 
@@ -382,7 +387,7 @@ def _evaluate_and_save(args, trainer, lightning_model, data, devices):
     model.eval()
 
     test_ds = data["test_ds"]
-    preds = lightning_model.predict_on_dataset(
+    preds = model.predict_on_dataset(
         test_ds,
         devices=[devices[0]] if devices else "cpu",
     )

@@ -122,10 +122,28 @@ class EpiFoldLightning(pl.LightningModule):
         return total_loss
 
     def training_step(self, batch, batch_idx):
-        x, y = batch
-        y_hat = self.forward(x)
+        if len(batch) == 3:
+            x, y, y_1d = batch
+            y_hat, y_hat_1d = self.forward(x)
+            loss = self._compute_loss(y_hat, y, prefix="train")
 
-        loss = self._compute_loss(y_hat, y, prefix="train")
+            # 1D auxiliary loss
+            import torch.nn.functional as F
+
+            loss_1d = F.binary_cross_entropy(y_hat_1d, y_1d)
+            self.log(
+                "train_aux_1d_loss",
+                loss_1d,
+                on_step=True,
+                on_epoch=True,
+                logger=True,
+                sync_dist=True,
+            )
+            loss = loss + loss_1d
+        else:
+            x, y = batch
+            y_hat = self.forward(x)
+            loss = self._compute_loss(y_hat, y, prefix="train")
 
         self.train_pearson.update(y.flatten(start_dim=2), y_hat.flatten(start_dim=2))
         self.log(
@@ -140,10 +158,23 @@ class EpiFoldLightning(pl.LightningModule):
         return loss
 
     def validation_step(self, batch, batch_idx):
-        x, y = batch
-        y_hat = self.forward(x)
+        if len(batch) == 3:
+            x, y, y_1d = batch
+            y_hat, y_hat_1d = self.forward(x)
+            loss = self._compute_loss(y_hat, y, prefix="val")
 
-        loss = self._compute_loss(y_hat, y, prefix="val")
+            # 1D auxiliary loss
+            import torch.nn.functional as F
+
+            loss_1d = F.binary_cross_entropy(y_hat_1d, y_1d)
+            self.log(
+                "val_aux_1d_loss", loss_1d, on_step=False, on_epoch=True, sync_dist=True
+            )
+            loss = loss + loss_1d
+        else:
+            x, y = batch
+            y_hat = self.forward(x)
+            loss = self._compute_loss(y_hat, y, prefix="val")
 
         # calculate metrics
         self.val_pearson.update(y.flatten(start_dim=2), y_hat.flatten(start_dim=2))
@@ -156,6 +187,12 @@ class EpiFoldLightning(pl.LightningModule):
             prog_bar=True,
         )
         return loss
+
+    def predict_step(self, batch, batch_idx, dataloader_idx=0):
+        out = self.forward(batch)
+        if isinstance(out, tuple):
+            return out[0]  # Only return the 2D predictions for evaluation/prediction
+        return out
 
     def train_on_dataset(self, train_dataset, val_dataset):
         # Set float32 matmul precision to medium for faster training

@@ -18,6 +18,7 @@ import grelu.sequence.format
 import grelu.sequence.utils
 import numpy as np
 import pandas as pd
+import pyranges as pr
 import torch
 from torch.utils.data import Dataset
 
@@ -135,6 +136,9 @@ class ChromatinInteractionDataset(Dataset):
         # ---- orca-specific ----
         orca_expected_npy: Optional[Union[str, list[str]]] = None,
         orca_downsample_to: Optional[int] = None,
+        # ---- aux targets ----
+        orca_aux_bed_file: Optional[str] = None,
+        orca_aux_features_file: Optional[str] = None,
         # ---- stochastic augmentation ----
         rc_prob: float = 0.0,
         shift_prob: float = 0.0,
@@ -197,6 +201,25 @@ class ChromatinInteractionDataset(Dataset):
         self.akita_clip = akita_clip
         self.orca_expected_npy = orca_expected_npy
         self.orca_downsample_to = orca_downsample_to
+
+        # ---- aux targets ----
+        self.aux_pr = None
+        self.aux_features = None
+        if orca_aux_bed_file is not None and orca_aux_features_file is not None:
+            logger.info(f"Loading auxiliary targets from {orca_aux_bed_file}...")
+            self.aux_features = np.loadtxt(orca_aux_features_file, dtype=str).tolist()
+            df = pd.read_csv(
+                orca_aux_bed_file,
+                sep="\t",
+                header=None,
+                usecols=[0, 1, 2, 3],
+                names=["Chromosome", "Start", "End", "Feature"],
+            )
+            # Filter df to only include features in aux_features list to save memory
+            df = df[df["Feature"].isin(self.aux_features)]
+            self.aux_pr = pr.PyRanges(df)
+            logger.info(f"Loaded {len(df)} auxiliary features.")
+
         self.rc_prob = rc_prob
         self.shift_prob = shift_prob
         self.max_seq_shift = max_seq_shift
@@ -236,8 +259,11 @@ class ChromatinInteractionDataset(Dataset):
                 self.intervals = self.intervals[
                     self.intervals["chrom"].isin(self.use_chroms)
                 ].reset_index(drop=True)
-                logger.info("Fixed intervals restricted to chroms: %s (%d rows)",
-                            self.use_chroms, len(self.intervals))
+                logger.info(
+                    "Fixed intervals restricted to chroms: %s (%d rows)",
+                    self.use_chroms,
+                    len(self.intervals),
+                )
 
     # ------------------------------------------------------------------
     # Initialisation helpers
@@ -315,8 +341,6 @@ class ChromatinInteractionDataset(Dataset):
         """Load CNV segments if a file was provided."""
         self.cnv_df = load_cnv_segments(self.cnv_file) if self.cnv_file else None
 
-
-
     def _sample_random_interval(self) -> tuple[str, int, int]:
         """Draw one valid random interval from cooler bins.
 
@@ -341,7 +365,10 @@ class ChromatinInteractionDataset(Dataset):
             diag = np.diag(mat)
             nan_ratio = float(np.isnan(diag).sum() / len(diag))
 
-            if self.random_nan_ratio_threshold is None or nan_ratio <= self.random_nan_ratio_threshold:
+            if (
+                self.random_nan_ratio_threshold is None
+                or nan_ratio <= self.random_nan_ratio_threshold
+            ):
                 return chrom, start, end
 
         raise RuntimeError(
@@ -421,7 +448,6 @@ class ChromatinInteractionDataset(Dataset):
             c = self.target_crop_size
             dat = [d[c:-c, c:-c] for d in dat]
 
-
         return np.stack(dat)
 
     # ------------------------------------------------------------------
@@ -436,9 +462,7 @@ class ChromatinInteractionDataset(Dataset):
     # Stochastic augmentation
     # ------------------------------------------------------------------
 
-    def _apply_stochastic_augmentation(
-        self, chrom: str, start: int, end: int
-    ) -> dict:
+    def _apply_stochastic_augmentation(self, chrom: str, start: int, end: int) -> dict:
         """Decide RC and shift for this sample at access time.
 
         Parameters
@@ -480,7 +504,9 @@ class ChromatinInteractionDataset(Dataset):
     # Input construction helpers
     # ------------------------------------------------------------------
 
-    def _build_sequence(self, chrom: str, new_start: int, new_end: int, apply_rc: bool) -> torch.Tensor:
+    def _build_sequence(
+        self, chrom: str, new_start: int, new_end: int, apply_rc: bool
+    ) -> torch.Tensor:
         """One-hot encode DNA sequence, optionally with bigwig / CNV channels.
 
         Parameters
@@ -498,17 +524,23 @@ class ChromatinInteractionDataset(Dataset):
             Input tensor of shape ``(C, L)`` where *C* includes one-hot DNA
             channels plus any bigwig / CNV channels.
         """
-        interval_df = pd.DataFrame({"chrom": [chrom], "start": [new_start], "end": [new_end]})
+        interval_df = pd.DataFrame(
+            {"chrom": [chrom], "start": [new_start], "end": [new_end]}
+        )
 
         # DNA one-hot encoding
-        seq = grelu.sequence.format.convert_input_type(interval_df, "indices", genome=self.genome)
+        seq = grelu.sequence.format.convert_input_type(
+            interval_df, "indices", genome=self.genome
+        )
         if apply_rc:
             seq = grelu.sequence.utils.reverse_complement(seq, input_type="indices")
         seq = grelu.sequence.format.indices_to_one_hot(cast(np.ndarray, seq))[0]
 
         # Bigwig channels
         if self.bigwig_files is not None:
-            bw_signal = grelu.io.bigwig.read_bigwig(interval_df, self.bigwig_files, aggfunc=None)[0]
+            bw_signal = grelu.io.bigwig.read_bigwig(
+                interval_df, self.bigwig_files, aggfunc=None
+            )[0]
             if self.bigwig_transforms is not None:
                 for i, transform in enumerate(self.bigwig_transforms):
                     bw_signal[i] = transform(bw_signal[i])
@@ -522,14 +554,18 @@ class ChromatinInteractionDataset(Dataset):
             cnv_track = get_cnv_track(self.cnv_df, chrom, new_start, new_end)
             if self.cnv_log_transform:
                 cnv_track = np.log2(cnv_track / 2.0 + 1.0)
-            cnv_track = torch.tensor(cnv_track, dtype=torch.float32).unsqueeze(0)  # (1, L)
+            cnv_track = torch.tensor(cnv_track, dtype=torch.float32).unsqueeze(
+                0
+            )  # (1, L)
             if apply_rc:
                 cnv_track = torch.flip(cnv_track, dims=[1])
             seq = torch.cat([seq, cnv_track], dim=0)
 
         return seq
 
-    def _fetch_target(self, cool_chrom: str, start: int, end: int, apply_rc: bool) -> torch.Tensor:
+    def _fetch_target(
+        self, cool_chrom: str, start: int, end: int, apply_rc: bool
+    ) -> torch.Tensor:
         """Fetch, normalise, clip, and optionally RC the contact-matrix target.
 
         Parameters
@@ -558,6 +594,68 @@ class ChromatinInteractionDataset(Dataset):
 
         return label
 
+    def _fetch_aux_target(
+        self, chrom: str, start: int, end: int
+    ) -> Optional[torch.Tensor]:
+        """Fetch auxiliary 1D targets for the region if specified.
+
+        Parameters
+        ----------
+        chrom : str
+            Chromosome name (interval naming convention).
+        start, end : int
+            Region coordinates.
+
+        Returns
+        -------
+        torch.Tensor or None
+            Target tensor of shape ``(n_features, n_chunks)``.
+        """
+        if self.aux_pr is None or self.aux_features is None:
+            return None
+
+        chunk_size = self.resolution
+        assert chunk_size is not None
+        n_chunks = (end - start) // chunk_size
+
+        # Create ranges for the chunks
+        chunk_starts = np.arange(start, end, chunk_size)
+        chunk_ends = chunk_starts + chunk_size
+
+        # We need a dataframe for PyRanges to query
+        query_df = pd.DataFrame(
+            {
+                "Chromosome": [chrom] * n_chunks,
+                "Start": chunk_starts,
+                "End": chunk_ends,
+                "chunk_idx": np.arange(n_chunks),
+            }
+        )
+        query_pr = pr.PyRanges(query_df)
+
+        # Intersect with the auxiliary PyRanges object
+        intersected = query_pr.join(self.aux_pr).df
+
+        # Build the multi-hot feature matrix (n_features, n_chunks)
+        label_1d = np.zeros((len(self.aux_features), n_chunks), dtype=np.float32)
+
+        if not intersected.empty:
+            # Map features to their indices
+            feature_idx_map = {feat: i for i, feat in enumerate(self.aux_features)}
+            # Map chunk indices and feature indices where overlaps exist
+            intersected["feat_idx"] = intersected["Feature"].map(feature_idx_map)
+            valid_overlaps = intersected.dropna(subset=["feat_idx"])
+
+            chunk_indices = valid_overlaps["chunk_idx"].values.astype(int)
+            feat_indices = valid_overlaps["feat_idx"].values.astype(int)
+
+            # Any overlap gets a 1
+            label_1d[feat_indices, chunk_indices] = 1.0
+
+        label_1d = torch.tensor(label_1d)
+
+        return label_1d
+
     # ------------------------------------------------------------------
     # Dataset interface
     # ------------------------------------------------------------------
@@ -585,7 +683,9 @@ class ChromatinInteractionDataset(Dataset):
         aug = self._apply_stochastic_augmentation(chrom, start, end)
         new_start = aug["new_start"]
         new_end = aug["new_end"]
-        apply_rc = aug["apply_rc"] # Boolean value, True if reverse complement is applied
+        apply_rc = aug[
+            "apply_rc"
+        ]  # Boolean value, True if reverse complement is applied
 
         if self.verbose:
             v_logger = logging.getLogger("dataset_verbose")
@@ -602,5 +702,11 @@ class ChromatinInteractionDataset(Dataset):
 
         # ---- 4. Fetch target (uses original un-shifted region) ----
         label = self._fetch_target(cool_chrom, start, end, apply_rc)
+
+        # ---- 5. Fetch 1D aux target (uses shifted region) ----
+        label_1d = self._fetch_aux_target(chrom, new_start, new_end)
+
+        if label_1d is not None:
+            return seq, label, label_1d
 
         return seq, label

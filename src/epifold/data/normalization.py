@@ -28,13 +28,16 @@ from typing import Optional, Union
 
 import numpy as np
 import cooler
-
+import warnings
 from cooltools.lib.numutils import (
     adaptive_coarsegrain,
     observed_over_expected,
     interp_nan,
     set_diag,
 )
+
+# Suppress cooltools divide-by-zero warnings
+warnings.filterwarnings("ignore", category=RuntimeWarning, module="cooltools")
 
 
 # ---------------------------------------------------------------------------
