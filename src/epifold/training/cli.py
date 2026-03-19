@@ -203,12 +203,6 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="YAML file to override default model params.",
     )
-    model.add_argument(
-        "--num_1d_features",
-        type=int,
-        default=0,
-        help="Number of 1D auxiliary features for the model head.",
-    )
 
     # ---- training ----
     train = p.add_argument_group("Training")

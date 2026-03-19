@@ -289,7 +289,6 @@ def build_model(args: Namespace, train_ds: ChromatinInteractionDataset):
         chunk_size=train_ds.resolution,
         target_crop_size=args.target_crop_size,
         n_tasks=len(args.cool_files),
-        num_1d_features=args.num_1d_features,
         **_DEFAULT_MODEL_PARAMS,
     )
 

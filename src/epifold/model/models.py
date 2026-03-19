@@ -85,7 +85,10 @@ class EpiFoldModel(nn.Module):
             "act_func": "gelu",
             "order": "ACNDR",
         },
-        unet_params: Optional[dict] = None,
+        unet_params: Optional[dict] = {
+            "skip_layers": [5, 7, 9],
+            "skip_act_func": "gelu",
+        },
     ) -> None:
         super(EpiFoldModel, self).__init__()
         self.input_seq_len = input_seq_len
@@ -97,7 +100,6 @@ class EpiFoldModel(nn.Module):
         self.n_tasks = n_tasks
         self.diagonal_offset = diagonal_offset
         self.use_symmetric2d = use_symmetric2d
-        self.num_1d_features = num_1d_features
 
         # UNet skip connections (Borzoi-inspired)
         # Copy dicts to avoid mutating default arguments
@@ -204,15 +206,6 @@ class EpiFoldModel(nn.Module):
                 )
             )
 
-        if self.num_1d_features > 0:
-            self.head_1d = nn.Sequential(
-                nn.Conv1d(embedding_dim, embedding_dim, kernel_size=1),
-                nn.BatchNorm1d(embedding_dim),
-                Activation("gelu"),
-                nn.Conv1d(embedding_dim, self.num_1d_features, kernel_size=1),
-                nn.Sigmoid(),
-            )
-
     def forward(self, x) -> torch.Tensor:
         batch_size, _, length = x.shape  # (B, C, L)
         if length % self.chunk_size != 0:
@@ -270,11 +263,6 @@ class EpiFoldModel(nn.Module):
             x = x.permute(0, 2, 1)  # (B, embedding_dim, n_chunk)
             x = self.skip_fusion_act(x)
 
-        # Output 1D aux target predictions if enabled
-        pred_1d = None
-        if self.num_1d_features > 0:
-            pred_1d = self.head_1d(x)
-
         # 5. generate feature pair embeddings, Optimized for GPU
         # Input: (batch, channels, length)
         B, C, L = x.shape
@@ -326,6 +314,4 @@ class EpiFoldModel(nn.Module):
                 self.target_crop_size : -self.target_crop_size,
             ]
 
-        if pred_1d is not None:
-            return x, pred_1d
         return x

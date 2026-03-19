@@ -545,8 +545,8 @@ class ChromatinInteractionDataset(Dataset):
                 for i, transform in enumerate(self.bigwig_transforms):
                     bw_signal[i] = transform(bw_signal[i])
             bw_signal = torch.tensor(bw_signal, dtype=torch.float32)
-            if apply_rc:
-                bw_signal = torch.flip(bw_signal, dims=[1])
+            # if apply_rc:
+            #     bw_signal = torch.flip(bw_signal, dims=[1])
             seq = torch.cat([seq, bw_signal], dim=0)
 
         # CNV channel
@@ -557,9 +557,38 @@ class ChromatinInteractionDataset(Dataset):
             cnv_track = torch.tensor(cnv_track, dtype=torch.float32).unsqueeze(
                 0
             )  # (1, L)
-            if apply_rc:
-                cnv_track = torch.flip(cnv_track, dims=[1])
+            # if apply_rc:
+            #     cnv_track = torch.flip(cnv_track, dims=[1])
             seq = torch.cat([seq, cnv_track], dim=0)
+
+        # Aux target channels (now used as inputs)
+        if self.aux_pr is not None and self.aux_features is not None:
+            L = new_end - new_start
+            aux_track = np.zeros((len(self.aux_features), L), dtype=np.float32)
+
+            # Query PyRanges for overlapping intervals
+            query_df = pd.DataFrame(
+                {"Chromosome": [chrom], "Start": [new_start], "End": [new_end]}
+            )
+            query_pr = pr.PyRanges(query_df)
+            intersected = query_pr.join(self.aux_pr).df
+
+            if not intersected.empty:
+                feature_idx_map = {feat: i for i, feat in enumerate(self.aux_features)}
+                intersected["feat_idx"] = intersected["Feature"].map(feature_idx_map)
+                valid_overlaps = intersected.dropna(subset=["feat_idx"])
+
+                for _, row in valid_overlaps.iterrows():
+                    f_idx = int(row["feat_idx"])
+                    # PyRanges join returns the original feature coordinates in Start_b and End_b
+                    s = max(0, int(row["Start_b"]) - new_start)
+                    e = min(L, int(row["End_b"]) - new_start)
+                    if s < e:
+                        aux_track[f_idx, s:e] = 1.0
+
+            aux_track = torch.tensor(aux_track, dtype=torch.float32)
+
+            seq = torch.cat([seq, aux_track], dim=0)
 
         return seq
 
@@ -593,68 +622,6 @@ class ChromatinInteractionDataset(Dataset):
             label = torch.clamp(label, min=self.target_min_clip)
 
         return label
-
-    def _fetch_aux_target(
-        self, chrom: str, start: int, end: int
-    ) -> Optional[torch.Tensor]:
-        """Fetch auxiliary 1D targets for the region if specified.
-
-        Parameters
-        ----------
-        chrom : str
-            Chromosome name (interval naming convention).
-        start, end : int
-            Region coordinates.
-
-        Returns
-        -------
-        torch.Tensor or None
-            Target tensor of shape ``(n_features, n_chunks)``.
-        """
-        if self.aux_pr is None or self.aux_features is None:
-            return None
-
-        chunk_size = self.resolution
-        assert chunk_size is not None
-        n_chunks = (end - start) // chunk_size
-
-        # Create ranges for the chunks
-        chunk_starts = np.arange(start, end, chunk_size)
-        chunk_ends = chunk_starts + chunk_size
-
-        # We need a dataframe for PyRanges to query
-        query_df = pd.DataFrame(
-            {
-                "Chromosome": [chrom] * n_chunks,
-                "Start": chunk_starts,
-                "End": chunk_ends,
-                "chunk_idx": np.arange(n_chunks),
-            }
-        )
-        query_pr = pr.PyRanges(query_df)
-
-        # Intersect with the auxiliary PyRanges object
-        intersected = query_pr.join(self.aux_pr).df
-
-        # Build the multi-hot feature matrix (n_features, n_chunks)
-        label_1d = np.zeros((len(self.aux_features), n_chunks), dtype=np.float32)
-
-        if not intersected.empty:
-            # Map features to their indices
-            feature_idx_map = {feat: i for i, feat in enumerate(self.aux_features)}
-            # Map chunk indices and feature indices where overlaps exist
-            intersected["feat_idx"] = intersected["Feature"].map(feature_idx_map)
-            valid_overlaps = intersected.dropna(subset=["feat_idx"])
-
-            chunk_indices = valid_overlaps["chunk_idx"].values.astype(int)
-            feat_indices = valid_overlaps["feat_idx"].values.astype(int)
-
-            # Any overlap gets a 1
-            label_1d[feat_indices, chunk_indices] = 1.0
-
-        label_1d = torch.tensor(label_1d)
-
-        return label_1d
 
     # ------------------------------------------------------------------
     # Dataset interface
@@ -702,11 +669,5 @@ class ChromatinInteractionDataset(Dataset):
 
         # ---- 4. Fetch target (uses original un-shifted region) ----
         label = self._fetch_target(cool_chrom, start, end, apply_rc)
-
-        # ---- 5. Fetch 1D aux target (uses shifted region) ----
-        label_1d = self._fetch_aux_target(chrom, new_start, new_end)
-
-        if label_1d is not None:
-            return seq, label, label_1d
 
         return seq, label
