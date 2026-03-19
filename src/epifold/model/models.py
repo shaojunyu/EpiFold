@@ -6,7 +6,6 @@ from .blocks import (
     Conv2dTower,
     Conv1dTower,
     SkipProjection,
-    SkipProjection2d,
     AttentionPool1d,
 )
 from grelu.model.layers import Activation
@@ -130,12 +129,6 @@ class EpiFoldModel(nn.Module):
             )
             self._skip_act_func = unet_params.get("skip_act_func", "gelu")
 
-            # 2D skip projections for decoder head fusion
-            skip_proj_dim = unet_params.get("skip_proj_dim", 16)
-            self.skip_projections_2d = nn.ModuleList(
-                [SkipProjection2d(ch, skip_proj_dim) for ch in skip_channels]
-            )
-
         # Attention pooling + linear projection for chunk embeddings
         self.encoder_out_channels = self.seq_encoder.out_channels
         self.encoder_output_seq_len = (
@@ -175,28 +168,21 @@ class EpiFoldModel(nn.Module):
 
         # decoder
         decoder_params["in_channels"] = embedding_dim * 2 + self.rel_pos_dim
-        decoder_tower = Conv2dTower(**decoder_params)
+        self.decoder_tower = Conv2dTower(**decoder_params)
 
-        # Multi-layer decoder head: fuses decoder tower output with 2D skip features
-        if self.unet_enabled:
-            skip_2d_channels = sum(
-                proj.out_channels for proj in self.skip_projections_2d
-            )
-            head_in_channels = decoder_tower.out_channels + skip_2d_channels
+        self.decoder_skip_enabled = len(self.decoder_tower.skip_layers) > 0
+        if self.decoder_skip_enabled:
+            skip_2d_channels = self.decoder_tower.get_skip_channels()
+            head_in = self.decoder_tower.out_channels + sum(skip_2d_channels)
         else:
-            head_in_channels = decoder_tower.out_channels
+            head_in = self.decoder_tower.out_channels
 
-        head_mid_channels = (
-            unet_params.get("head_channels", 64)
-            if self.unet_enabled
-            else head_in_channels
-        )
-        self.decoder_tower = decoder_tower
+        head_mid = head_in // 2
         self.decoder_head = nn.Sequential(
-            nn.Conv2d(head_in_channels, head_mid_channels, kernel_size=3, padding=1),
-            nn.BatchNorm2d(head_mid_channels),
+            nn.Conv2d(head_in, head_mid, kernel_size=1),
+            nn.BatchNorm2d(head_mid),
             Activation("gelu"),
-            nn.Conv2d(head_mid_channels, n_tasks, kernel_size=1),
+            nn.Conv2d(head_mid, n_tasks, kernel_size=1),
         )
 
     def forward(self, x) -> torch.Tensor:
@@ -284,15 +270,11 @@ class EpiFoldModel(nn.Module):
 
         # 6. Symmetric2d -> decoder tower -> Symmetric2d
         x = self.symmetric2d(x)
-        x = self.decoder_tower(x)  # (batch, tower_out_channels, n, n)
-
-        # 6.5 Fuse 2D skip features at decoder head
-        if self.unet_enabled:
-            skip_2d_maps = [
-                proj(skip_feat, batch_size, n_chunks)
-                for proj, skip_feat in zip(self.skip_projections_2d, skip_features)
-            ]
-            x = torch.cat([x] + skip_2d_maps, dim=1)  # concat along channel dim
+        if self.decoder_skip_enabled:
+            x, decoder_skips = self.decoder_tower(x)
+            x = torch.cat([x] + decoder_skips, dim=1)
+        else:
+            x = self.decoder_tower(x)  # (batch, tower_out_channels, n, n)
 
         x = self.decoder_head(x)  # (batch, n_tasks, n, n)
         x = self.symmetric2d(x)

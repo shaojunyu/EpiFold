@@ -482,6 +482,7 @@ class Conv2dTower(nn.Module):
         bottleneck: bool = False,
         bottleneck_ratio: float = 0.5,
         dilation_cycle: Optional[int] = None,
+        skip_layers: Optional[List[int]] = None,
     ):
         super().__init__()
         self.blocks = nn.ModuleList()
@@ -552,7 +553,32 @@ class Conv2dTower(nn.Module):
                 else:
                     dilation = dilation * dilation_mult
 
-    def forward(self, x: Tensor) -> Tensor:
-        for block in self.blocks:
+        # Resolve skip_layers: indices relative to all blocks (including stem, 0-based).
+        # Negative indices supported (e.g. -1 = last block).
+        n_total = len(self.blocks)
+        self.skip_layers = sorted([idx % n_total for idx in (skip_layers or [])])
+        self._skip_set = set(self.skip_layers)
+
+    def get_skip_channels(self) -> List[int]:
+        """Return output channels at each skip layer."""
+        channels = []
+        for idx in self.skip_layers:
+            block = self.blocks[idx]
+            if hasattr(block, "out_channels"):
+                channels.append(block.out_channels)
+            elif hasattr(block, "conv"):
+                channels.append(block.conv.out_channels)
+            else:
+                # BottleneckConv2dBlock: channels == expand_block output
+                channels.append(block.expand_block.conv.out_channels)
+        return channels
+
+    def forward(self, x: Tensor):
+        skips = []
+        for i, block in enumerate(self.blocks):
             x = block(x)
+            if i in self._skip_set:
+                skips.append(x)
+        if self.skip_layers:
+            return x, skips
         return x
