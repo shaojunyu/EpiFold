@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import sys
 from argparse import Namespace
 
 import numpy as np
@@ -345,6 +346,7 @@ def run_training(args: Namespace) -> None:
     # ---- logging ----
     local_rank = int(os.environ.get("LOCAL_RANK", 0))
     _setup_logging(args.output_dir, local_rank, args.verbose)
+    logger.info("Command: %s", " ".join(sys.argv))
     logger.info("Hostname: %s", os.uname().nodename)
     logger.info(
         "GPU: %s × %d",
