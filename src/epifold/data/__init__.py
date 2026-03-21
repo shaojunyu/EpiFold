@@ -3,10 +3,19 @@ epifold.data — Data loading, normalization, and dataset utilities for EpiFold.
 
 This package provides:
 
-- :class:`ChromatinInteractionDataset`: A PyTorch ``Dataset`` for chromatin
-  interaction data (Hi-C / HiChIP / Micro-C) with optional epigenomic (bigwig)
-  and CNV inputs, supporting stochastic augmentation (reverse-complement and
-  sequence shift).
+- **Feature sources** — Unified abstraction for genomic data I/O.  Each source
+  knows how to load a specific file format and extract features for an
+  arbitrary genomic interval:
+
+  - :class:`GenomicFeatureSource` — abstract base class
+  - :class:`SequenceFeatureSource` — one-hot DNA sequence
+  - :class:`BigWigFeatureSource` — bigwig signal tracks
+  - :class:`CNVFeatureSource` — ASCAT CNV copy-number tracks
+  - :class:`OrcaAuxFeatureSource` — Orca auxiliary BED features
+  - :class:`CoolFeatureSource` — Hi-C/HiChIP contact matrices from cool/mcool
+
+- :class:`ChromatinInteractionDataset`: A PyTorch ``Dataset`` that composes
+  feature sources into training samples with stochastic augmentation.
 
 - Normalization functions for contact matrices:
   - :func:`normalize_log2` — simple log2(x + 1)
@@ -18,15 +27,33 @@ This package provides:
   - :func:`get_cnv_track` — generate per-base copy-number tracks
 """
 
+from epifold.data.sources import (
+    GenomicFeatureSource,
+    SequenceFeatureSource,
+    BigWigFeatureSource,
+    CNVFeatureSource,
+    OrcaAuxFeatureSource,
+    CoolFeatureSource,
+)
 from epifold.data.dataset import ChromatinInteractionDataset
 from epifold.data.normalization import normalize_log2, normalize_akita, normalize_orca
 from epifold.data.cnv_utils import load_cnv_segments, get_cnv_track
 
 __all__ = [
+    # Feature sources
+    "GenomicFeatureSource",
+    "SequenceFeatureSource",
+    "BigWigFeatureSource",
+    "CNVFeatureSource",
+    "OrcaAuxFeatureSource",
+    "CoolFeatureSource",
+    # Dataset
     "ChromatinInteractionDataset",
+    # Normalization
     "normalize_log2",
     "normalize_akita",
     "normalize_orca",
+    # CNV utilities
     "load_cnv_segments",
     "get_cnv_track",
 ]

@@ -26,11 +26,84 @@ import yaml
 
 import epifold.lighting
 from epifold.data.dataset import ChromatinInteractionDataset
+from epifold.data.sources import (
+    BigWigFeatureSource,
+    CNVFeatureSource,
+    CoolFeatureSource,
+    GenomicFeatureSource,
+    OrcaAuxFeatureSource,
+    SequenceFeatureSource,
+)
 from epifold.training.cli import parse_args
 from epifold.utils import five_fold_config
 from pytorch_lightning.utilities.model_summary.model_summary import summarize
 
 logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Source construction helpers
+# ---------------------------------------------------------------------------
+
+
+def build_input_sources(args: Namespace) -> list[GenomicFeatureSource]:
+    """Create the ordered list of 1-D input feature sources from CLI args.
+
+    The order is always:
+    1. DNA sequence (always present)
+    2. Bigwig signals (if ``--bw_files``)
+    3. CNV track (if ``--cnv_file``)
+    4. Orca auxiliary features (if ``--orca_aux_bed_file``)
+    """
+    sources: list[GenomicFeatureSource] = []
+
+    # 1. DNA sequence — always present
+    sources.append(SequenceFeatureSource(genome=args.genome))
+
+    # 2. Bigwig signals
+    if args.bw_files:
+        sources.append(
+            BigWigFeatureSource(
+                file_paths=args.bw_files,
+                transforms=args.bw_transforms,
+            )
+        )
+
+    # 3. CNV
+    if args.cnv_file:
+        sources.append(
+            CNVFeatureSource(
+                seg_file=args.cnv_file,
+                log_transform=args.cnv_log_transform,
+            )
+        )
+
+    # 4. Orca auxiliary
+    if args.orca_aux_bed_file and args.orca_aux_features_file:
+        sources.append(
+            OrcaAuxFeatureSource(
+                bed_file=args.orca_aux_bed_file,
+                features_file=args.orca_aux_features_file,
+            )
+        )
+
+    return sources
+
+
+def build_target_source(args: Namespace) -> CoolFeatureSource:
+    """Create the 2-D target source from CLI args."""
+    return CoolFeatureSource(
+        file_paths=args.cool_files,
+        resolution=args.resolution,
+        normalization=args.target_normalization,
+        balance=args.balance,
+        akita_clip=args.akita_clip,
+        orca_expected_npy=args.orca_expected_npy,
+        orca_downsample_to=args.orca_downsample_to,
+        crop_size=args.target_crop_size,
+        min_clip=args.target_min_clip,
+        max_clip=args.target_max_clip,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -63,10 +136,8 @@ def build_datasets(
     """Build train / val / test datasets from CLI arguments.
 
     Two modes:
-    - **Fixed-interval**: ``--intervals_file`` provided → chrom-split into
-      train / val / test DataFrames.
-    - **Random-mode**: ``--intervals_file`` omitted → train dataset randomly
-      samples windows; val / test use all bins on their chroms.
+    - **Fixed-interval**: ``--intervals_file`` provided.
+    - **Random-mode**: ``--intervals_file`` omitted.
 
     Returns
     -------
@@ -81,27 +152,9 @@ def build_datasets(
     all_chroms = list(HG38_CHROM_SIZES.keys())
     train_chroms = [c for c in all_chroms if c not in val_chroms + test_chroms]
 
-    # Shared dataset kwargs (target, normalisation, etc.)
-    shared_kwargs = dict(
-        cool_files=args.cool_files,
-        resolution=args.resolution,
-        balance=args.balance,
-        genome=args.genome,
-        bigwig_files=args.bw_files,
-        bigwig_transforms=args.bw_transforms,
-        target_crop_size=args.target_crop_size,
-        target_normalization=args.target_normalization,
-        target_min_clip=args.target_min_clip,
-        target_max_clip=args.target_max_clip,
-        akita_clip=args.akita_clip,
-        orca_expected_npy=args.orca_expected_npy,
-        orca_downsample_to=args.orca_downsample_to,
-        orca_aux_bed_file=args.orca_aux_bed_file,
-        orca_aux_features_file=args.orca_aux_features_file,
-        cnv_file=args.cnv_file,
-        cnv_log_transform=args.cnv_log_transform,
-        verbose=args.verbose,
-    )
+    # Build shared feature sources (constructed once, shared across splits)
+    input_sources = build_input_sources(args)
+    target_source = build_target_source(args)
 
     random_window_bins = args.window_size // args.resolution
 
@@ -124,17 +177,27 @@ def build_datasets(
 
         train_ds = ChromatinInteractionDataset(
             intervals=train_df,
+            input_sources=input_sources,
+            target_source=target_source,
             rc_prob=args.rc_prob,
             shift_prob=args.shift_prob,
             max_seq_shift=args.max_seq_shift,
+            verbose=args.verbose,
             dataset_name="train",
-            **shared_kwargs,
         )
         val_ds = ChromatinInteractionDataset(
-            intervals=val_df, dataset_name="val", **shared_kwargs
+            intervals=val_df,
+            input_sources=input_sources,
+            target_source=target_source,
+            verbose=args.verbose,
+            dataset_name="val",
         )
         test_ds = ChromatinInteractionDataset(
-            intervals=test_df, dataset_name="test", **shared_kwargs
+            intervals=test_df,
+            input_sources=input_sources,
+            target_source=target_source,
+            verbose=args.verbose,
+            dataset_name="test",
         )
 
     else:
@@ -149,6 +212,8 @@ def build_datasets(
 
         train_ds = ChromatinInteractionDataset(
             intervals=None,
+            input_sources=input_sources,
+            target_source=target_source,
             rc_prob=args.rc_prob,
             shift_prob=args.shift_prob,
             max_seq_shift=args.max_seq_shift,
@@ -156,11 +221,13 @@ def build_datasets(
             random_window_bins=random_window_bins,
             random_nan_ratio_threshold=args.random_nan_threshold,
             use_chroms=train_chroms,
+            verbose=args.verbose,
             dataset_name="train",
-            **shared_kwargs,
         )
         val_ds = ChromatinInteractionDataset(
             intervals=None,
+            input_sources=input_sources,
+            target_source=target_source,
             rc_prob=args.rc_prob,
             shift_prob=args.shift_prob,
             max_seq_shift=args.max_seq_shift,
@@ -170,11 +237,13 @@ def build_datasets(
             random_window_bins=random_window_bins,
             random_nan_ratio_threshold=args.random_nan_threshold,
             use_chroms=val_chroms,
+            verbose=args.verbose,
             dataset_name="val",
-            **shared_kwargs,
         )
         test_ds = ChromatinInteractionDataset(
             intervals=None,
+            input_sources=input_sources,
+            target_source=target_source,
             rc_prob=args.rc_prob,
             shift_prob=args.shift_prob,
             max_seq_shift=args.max_seq_shift,
@@ -184,8 +253,8 @@ def build_datasets(
             random_window_bins=random_window_bins,
             random_nan_ratio_threshold=args.random_nan_threshold,
             use_chroms=test_chroms,
+            verbose=args.verbose,
             dataset_name="test",
-            **shared_kwargs,
         )
 
     logger.info(
@@ -338,7 +407,7 @@ def build_model(args: Namespace, train_ds: ChromatinInteractionDataset):
 
 
 def run_training(args: Namespace) -> None:
-    """Full training pipeline: build → train → predict → save."""
+    """Full training pipeline: build -> train -> predict -> save."""
     pl.seed_everything(args.seed, workers=True)
     os.makedirs(args.output_dir, exist_ok=True)
 
@@ -348,7 +417,7 @@ def run_training(args: Namespace) -> None:
     logger.info("Command: %s", " ".join(sys.argv))
     logger.info("Hostname: %s", os.uname().nodename)
     logger.info(
-        "GPU: %s × %d",
+        "GPU: %s x %d",
         torch.cuda.get_device_name(local_rank),
         torch.cuda.device_count(),
     )
