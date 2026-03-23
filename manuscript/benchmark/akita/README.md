@@ -1,44 +1,48 @@
-# Compare the performance of Akita
+# Akita Model Training & Evaluation
 
-- reference paper: [Predicting 3D genome folding from DNA sequence with Akita](https://www.nature.com/articles/s41592-020-0958-x)
-- code repository: [Akita](https://github.com/calico/basenji/tree/master/manuscripts/akita)
+- **Akita code repo**: https://github.com/calico/basenji/tree/master/manuscripts/akita
+- **Akita paper**: https://www.nature.com/articles/s41592-020-0958-x
 
-## Download the data used in the Akita paper
+## Data & Model Details
 
-- two Micro-C datasets from the 4D Nucleome project, two cell lines: HFF and H1hESC
-- Akita model
-  - resolution: 2048
-  - span size: 1048576 (2048 * 512)
-- training configurations: <https://github.com/calico/basenji/tree/master/manuscripts/akita/data>
+| Item | Description |
+|------|-------------|
+| **Dataset** | Two Micro-C datasets from the 4D Nucleome project |
+| **Cell lines** | HFF and H1hESC |
+| **Resolution** | 2048 |
+| **Input window size** | 1048576 (2048 × 512) |
+| **Prediction output size** | 448 × 448 (crop: 32 each side) |
 
-```bash
-mkdir -p tmp/akita/data/cool_files
-# found data url from https://nbviewer.org/github/gfudenberg/basenji/blob/master/manuscripts/akita/tutorial.ipynb
-# https://storage.googleapis.com/basenji_hic/tutorials/coolers/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool
-# https://storage.googleapis.com/basenji_hic/tutorials/coolers/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool
-wget -O tmp/akita/data/cool_files/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool https://storage.googleapis.com/basenji_hic/tutorials/coolers/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool
-wget -O tmp/akita/data/cool_files/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool https://storage.googleapis.com/basenji_hic/tutorials/coolers/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool
+> **Training configurations**: https://github.com/calico/basenji/tree/master/manuscripts/akita/data
 
-```
+## Environment Setup
 
-## Predict using the akita model
+> Some Python packages in the Akita repo are too old for CUDA 12 environments. Modified code for compatibility is provided.
 
 ```bash
-git clone https://github.com/calico/basenji.git tmp/akita/basenji
-cd tmp/akita/basenji
+mkdir -p tmp/akita
+cd tmp/akita
+git clone https://github.com/calico/basenji.git basenji
+
+# update the environment.yml to use python 3.9 and tensorflow-gpu 2.8
+
 conda create -n basenji python=3.9 tensorflow-gpu=2.8 -c default -c conda-forge -c nvidia
 conda activate basenji
-# update the environment.yml to use python 3.9 and tensorflow-gpu 2.8
+cd basenji
 # conda env create -f environment.yml
 # conda install tensorflow-gpu=2.8
 pip install -r requirements.txt
 python setup.py develop --no-deps
 
-# Download the model
-cd manuscripts/akita
-sh get_model.sh
-sh get_data.sh
-
-# modify the explore_model.ipynb to load the downloaded model and predict on the two Micro-C datasets
-# also generate the train/val/test numpy files for EpiFold training
+# Test installation
+export BASENJIDIR=~/EpiFold/tmp/akita/basenji
+export PATH=$BASENJIDIR/bin:$PATH
+export PYTHONPATH=$BASENJIDIR:$PYTHONPATH
+python -c "import basenji; print(basenji)"
 ```
+
+## Training & Evaluation
+
+1. `akita_training.ipynb`: Train the Akita model on the HFF cell line
+2. `akita_pred.py`: Predict the contact maps on the test set (chr11 and chr12) using the trained model
+3. `akita_eval.ipynb`: Evaluate the predictions using Pearson correlation and distance correlation metrics
