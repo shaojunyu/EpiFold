@@ -1,5 +1,8 @@
-paper/data/
-paper/tmp/
+# Manuscript
+manuscript/data/
+manuscript/tmp/
+manuscript/notebooks/akita/data/
+
 __pycache__/
 .vscode/
 lightning_logs/
@@ -7,4 +10,4 @@ tmp/*
 checkpoints/
 results/
 .idea/
-paper/notebooks/akita/data/
+
