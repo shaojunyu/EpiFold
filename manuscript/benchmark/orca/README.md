@@ -69,7 +69,7 @@ PYTHONPATH=src python -m epifold.training.train \
     --rc_prob 0.5 --shift_prob 1 --max_seq_shift 400 \
     --max_epochs 200 --patience 20 --learning_rate 0.0003 \
     --random_samples_per_epoch 3000 \
-    --model_paras manuscript/benchmark/orca/epifold_config.yaml \
+    --model_params manuscript/benchmark/orca/epifold_config.yaml \
     --output_dir tmp/orca/epifold_seq_only_model \
     --pearson_loss_weight 1
 
@@ -82,7 +82,7 @@ PYTHONPATH=src python -m epifold.training.train \
     --rc_prob 0.5 --shift_prob 1 --max_seq_shift 400 \
     --max_epochs 200 --patience 20 --learning_rate 0.0003 \
     --random_samples_per_epoch 3000 \
-    --model_paras manuscript/benchmark/orca/epifold_config.yaml \
+    --model_params manuscript/benchmark/orca/epifold_config.yaml \
     --output_dir tmp/orca/EpiFold_HFF_aux_model \
     --pearson_loss_weight 1 \
     --orca_aux_bed_file tmp/orca/data/resources/hff/hff.hg38.bed.sorted.gz \
@@ -97,7 +97,7 @@ PYTHONPATH=src python -m epifold.training.train \
     --rc_prob 0.5 --shift_prob 1 --max_seq_shift 400 \
     --max_epochs 200 --patience 20 --learning_rate 0.0003 \
     --random_samples_per_epoch 3000 \
-    --model_paras manuscript/benchmark/orca/epifold_config.yaml \
+    --model_params manuscript/benchmark/orca/epifold_config.yaml \
     --output_dir tmp/orca/EpiFold_H1ESC_aux_model \
     --pearson_loss_weight 1 \
     --orca_aux_bed_file tmp/orca/data/resources/h1esc/h1esc.hg38.bed.sorted.gz \
