@@ -1,4 +1,4 @@
-# Compare the performance of EpiFold model and Orca model
+# Test the performance of orca model
 
 - reference paper: [Sequence-based modeling of three-dimensional genome architecture from kilobase to chromosome scale](https://www.nature.com/articles/s41588-022-01065-4#code-availability)
 - code repository: [Orca](https://github.com/jzhoulab/orca)
@@ -6,6 +6,22 @@
 ## environment setup
 
 ```bash
+mkdir tmp/orca
+cd tmp/orca
+git clone https://github.com/jzhoulab/orca.git
+
+
+conda create -n orca_env python=3.9
+conda activate orca_env
+pip install scikit-learn pandas matplotlib pygenometracks tqdm pyranges pybigwig docopt statsmodels pytabix plotly seaborn seqstr cooltools
+pip install numpy==1.26 # downgrade numpy to avoid compatibility issues
+
+# install selene dependency
+git clone https://github.com/kathyxchen/selene.git
+cd selene
+git checkout custom_target_support
+python setup.py build_ext --inplace
+python setup.py install 
 
 ```
 
@@ -15,44 +31,75 @@
 mkdir -p tmp/orca/data
 wget https://zenodo.org/record/6234936/files/resources_core.tar.gz -O tmp/orca/data/resources_core.tar.gz
 wget https://zenodo.org/record/6234936/files/resources_mcools.tar.gz -O tmp/orca/data/resources_mcools.tar.gz
-wget https://zenodo.org/record/4594676/files/resources_extra.tar.gz -O tmp/orca/data/resources_extra.tar.gz
+# wget https://zenodo.org/record/4594676/files/resources_extra.tar.gz -O tmp/orca/data/resources_extra.tar.gz
 
 tar -xvzf tmp/orca/data/resources_core.tar.gz -C tmp/orca/data/
 tar -xvzf tmp/orca/data/resources_mcools.tar.gz -C tmp/orca/data/
-tar -xvzf tmp/orca/data/resources_extra.tar.gz -C tmp/orca/data/
+# tar -xvzf tmp/orca/data/resources_extra.tar.gz -C tmp/orca/data/
+
+cd tmp/orca
+ln -s ../data/resources orca/resources
+ln -s ../data/models orca/models
 ```
 
+## Training & Evaluation
 
-## Train orca model
+1. Generate genomic intervals for evaluation
 
 ```bash
-srun -p gengpu  -A p32700 -t 2-00:00:00 --gres gpu:2 -c 12 --mem 200G --ntasks-per-node=2 \
-    -J EpiFold_HFF_1MB \
-    python paper/src/train.py \
-    --intervals_file tmp/orca/EpiFold/HFF_1MB_preprocessed/intervals.csv \
-    --cool_file tmp/orca/data/resources/4DNFI643OYP9.rebinned.mcool \
-    --batch_size 4 \
-    --target_normalization orca \
-    --orca_expected_npy tmp/orca/data/resources/4DNFI643OYP9.rebinned.mcool.expected.res1000.npy \
-    --val_chroms chr8 --test_chroms chr9,chr10 \
-    --resolution 1000 --window_size 1000000 \
-    --learning_rate 0.0003 --patience 20 \
-    --max_epochs 100 --rc --max_seq_shift 15 --n_shifts_per_sample 3 \
-    --model_params tmp/orca/EpiFold/Mar9/model_config_orca.yaml \
-    --output_dir tmp/orca/EpiFold/Mar9/EpiFold_HFF_1MB_2
+python3 manuscript/src/preprocess.py --cool_file tmp/orca/data/resources/4DNFI643OYP9.rebinned.mcool --output_dir tmp/orca/preprocessed --span_size 1_000_000 --resolution 1_000 --step_size 500_000
+cp tmp/orca/preprocessed/intervals.csv manuscript/benchmark/orca
+```
 
-srun -p gengpu  -A p32700 -t 2-00:00:00 --gres gpu:h100:2 -c 12 --mem 200G --ntasks-per-node=2 \
-    -J EpiFold_H1ESC_1MB \
-    python paper/src/train.py \
-    --intervals_file tmp/orca/EpiFold/H1ESC_1MB_preprocessed/intervals.csv \
-    --cool_file tmp/orca/data/resources/4DNFI9GMP2J8.rebinned.mcool \
-    --batch_size 4 \
+2. Make predictions using the pre-trained orca model: `orca_pred.ipynb`
+
+3. Train the EpiFold model using the exact same training data, fold split as the orca model:
+
+- sequence-only model trained on both HFF and H1ESC data
+- auxiliary-feature model trained on HFF data
+- auxiliary-feature model trained on H1ESC data
+
+```bash
+PYTHONPATH=src python -m epifold.training.train \
+    --cool_files tmp/orca/data/resources/4DNFI643OYP9.rebinned.mcool,tmp/orca/data/resources/4DNFI9GMP2J8.rebinned.mcool \
     --target_normalization orca \
-    --orca_expected_npy tmp/orca/data/resources/4DNFI9GMP2J8.rebinned.mcool.expected.res1000.npy \
+    --orca_expected_npy tmp/orca/data/resources/4DNFI643OYP9.rebinned.mcool.expected.res4000.npy,tmp/orca/data/resources/4DNFI9GMP2J8.rebinned.mcool.expected.res4000.npy \
     --val_chroms chr8 --test_chroms chr9,chr10 \
-    --resolution 1000 --window_size 1000000 \
-    --learning_rate 0.0003 --patience 20 \
-    --max_epochs 100 --rc --max_seq_shift 15 --n_shifts_per_sample 3 \
-    --model_params tmp/orca/EpiFold/Mar9/model_config_orca.yaml \
-    --output_dir tmp/orca/EpiFold/Mar9/EpiFold_H1ESC_1MB_2
+    --window_size 1_000_000 --resolution 4_000 \
+    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 400 \
+    --max_epochs 200 --patience 20 --learning_rate 0.0003 \
+    --random_samples_per_epoch 3000 \
+    --model_paras manuscript/benchmark/orca/epifold_config.yaml \
+    --output_dir tmp/orca/epifold_seq_only_model \
+    --pearson_loss_weight 1
+
+PYTHONPATH=src python -m epifold.training.train \
+    --cool_files tmp/orca/data/resources/4DNFI643OYP9.rebinned.mcool \
+    --target_normalization orca \
+    --orca_expected_npy tmp/orca/data/resources/4DNFI643OYP9.rebinned.mcool.expected.res4000.npy \
+    --val_chroms chr8 --test_chroms chr9,chr10 \
+    --window_size 1_000_000 --resolution 4_000 \
+    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 400 \
+    --max_epochs 200 --patience 20 --learning_rate 0.0003 \
+    --random_samples_per_epoch 3000 \
+    --model_paras manuscript/benchmark/orca/epifold_config.yaml \
+    --output_dir tmp/orca/EpiFold_HFF_aux_model \
+    --pearson_loss_weight 1 \
+    --orca_aux_bed_file tmp/orca/data/resources/hff/hff.hg38.bed.sorted.gz \
+    --orca_aux_features_file tmp/orca/data/resources/hff/hff.hg38.bed.sorted.features
+
+PYTHONPATH=src python -m epifold.training.train \
+    --cool_files tmp/orca/data/resources/4DNFI9GMP2J8.rebinned.mcool \
+    --target_normalization orca \
+    --orca_expected_npy tmp/orca/data/resources/4DNFI9GMP2J8.rebinned.mcool.expected.res4000.npy \
+    --val_chroms chr8 --test_chroms chr9,chr10 \
+    --window_size 1_000_000 --resolution 4_000 \
+    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 400 \
+    --max_epochs 200 --patience 20 --learning_rate 0.0003 \
+    --random_samples_per_epoch 3000 \
+    --model_paras manuscript/benchmark/orca/epifold_config.yaml \
+    --output_dir tmp/orca/EpiFold_H1ESC_aux_model \
+    --pearson_loss_weight 1 \
+    --orca_aux_bed_file tmp/orca/data/resources/h1esc/h1esc.hg38.bed.sorted.gz \
+    --orca_aux_features_file tmp/orca/data/resources/h1esc/h1esc.hg38.bed.sorted.features
 ```

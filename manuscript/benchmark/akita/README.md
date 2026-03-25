@@ -59,6 +59,7 @@ PYTHONPATH=src python -m epifold.training.train \
   --resolution 2048 \
   --target_crop_size 32 \
   --rc_prob 0.5 --shift_prob 1 --max_seq_shift 100 \
+  --val_chroms chr10 --test_chroms chr11,chr12 \
   --max_epochs 200 --patience 20 --learning_rate 0.0003 \
   --random_samples_per_epoch 3000 \
   --model_params manuscript/benchmark/akita/epifold_config.yaml \
