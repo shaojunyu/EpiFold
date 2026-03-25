@@ -1,5 +1,5 @@
 embedding_dim: 96
-overlap_size: 100
+overlap_size: 200
 encoder_params:
     n_blocks: 12
     stem_kernel_size: 11
