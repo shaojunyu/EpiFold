@@ -51,9 +51,9 @@ python3 manuscript/src/preprocess.py --cool_file tmp/orca/data/resources/4DNFI64
 cp tmp/orca/preprocessed/intervals.csv manuscript/benchmark/orca
 ```
 
-2. Make predictions using the pre-trained orca model: `orca_pred.ipynb`
+1. Make predictions using the pre-trained orca model: `orca_pred.ipynb`
 
-3. Train the EpiFold model using the exact same training data, fold split as the orca model:
+2. Train the EpiFold model using the exact same training data, fold split as the orca model:
 
 - sequence-only model trained on both HFF and H1ESC data
 - auxiliary-feature model trained on HFF data
@@ -82,6 +82,7 @@ PYTHONPATH=src python -m epifold.training.train \
     --rc_prob 0.5 --shift_prob 1 --max_seq_shift 400 \
     --max_epochs 200 --patience 20 --learning_rate 0.0003 \
     --random_samples_per_epoch 3000 \
+    --batch_size 2 \
     --model_params manuscript/benchmark/orca/epifold_config.yaml \
     --output_dir tmp/orca/EpiFold_HFF_aux_model \
     --pearson_loss_weight 1 \
@@ -97,6 +98,7 @@ PYTHONPATH=src python -m epifold.training.train \
     --rc_prob 0.5 --shift_prob 1 --max_seq_shift 400 \
     --max_epochs 200 --patience 20 --learning_rate 0.0003 \
     --random_samples_per_epoch 3000 \
+    --batch_size 2 \
     --model_params manuscript/benchmark/orca/epifold_config.yaml \
     --output_dir tmp/orca/EpiFold_H1ESC_aux_model \
     --pearson_loss_weight 1 \
