@@ -47,7 +47,7 @@ Training and validation settings (as per the original paper):
 1. Generate genomic intervals for evaluation
 
 ```bash
-python3 manuscript/src/preprocess.py --cool_file tmp/corigami/data/4DNFIJTOIGOI.mcool --output_dir tmp/corigami/IMR90_preprocessed --span_size 2_097_152 --resolution 5_000 --step_size 500_000
+python3 manuscript/src/preprocess.py --cool_file tmp/corigami/data/4DNFIJTOIGOI.mcool --output_dir tmp/corigami/IMR90_preprocessed --span_size 2_097_152 --resolution 5_000 --step_size 200_000
 cp tmp/corigami/IMR90_preprocessed/intervals.csv manuscript/benchmark/corigami/IMR90_intervals.csv
 ```
 
