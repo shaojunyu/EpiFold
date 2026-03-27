@@ -47,7 +47,7 @@ ln -s ../data/models orca/models
 1. Generate genomic intervals for evaluation
 
 ```bash
-python3 manuscript/src/preprocess.py --cool_file tmp/orca/data/resources/4DNFI643OYP9.rebinned.mcool --output_dir tmp/orca/preprocessed --span_size 1_000_000 --resolution 1_000 --step_size 500_000
+python3 manuscript/src/preprocess.py --cool_file tmp/orca/data/resources/4DNFI643OYP9.rebinned.mcool --output_dir tmp/orca/preprocessed --span_size 1_000_000 --resolution 1_000 --step_size 200_000
 cp tmp/orca/preprocessed/intervals.csv manuscript/benchmark/orca
 ```
 
