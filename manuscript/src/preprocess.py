@@ -48,10 +48,10 @@ def init_args() -> argparse.Namespace:
         help="step size",
     )
     parser.add_argument(
-        "--diag_zero_rate",
+        "--diag_NA_rate",
         type=float,
-        default=0.1,
-        help="diagonal zero rate of a matrix, default is 0.1; Any window with diagonal zero rate larger than this value will be removed.",
+        default=0.01,
+        help="diagonal NA rate of a matrix, default is 0.05; Any window with diagonal NA rate larger than this value will be removed.",
     )
     parser.add_argument(
         "--only_autosomes",
@@ -80,7 +80,7 @@ def init_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def process_chromosome(chrom, mat, span_size, step_size, resolution, diag_zero_rate):
+def process_chromosome(chrom, mat, span_size, step_size, resolution, diag_NA_rate):
     """Process a single chromosome to generate intervals"""
     print(f"Processing {chrom['name']}")
     diag = mat.fetch(chrom["name"]).diagonal()
@@ -99,7 +99,7 @@ def process_chromosome(chrom, mat, span_size, step_size, resolution, diag_zero_r
     )
     x = x[x["end"] < chrom["length"]]
 
-    x["diag_zero_rate"] = x["start"].apply(
+    x["diag_NA_rate"] = x["start"].apply(
         lambda start: (
             (diag[start // resolution : (start + span_size) // resolution] == 0).sum()
             / (span_size // resolution)
@@ -107,7 +107,7 @@ def process_chromosome(chrom, mat, span_size, step_size, resolution, diag_zero_r
     )
 
     # filter out regions lower signal rate
-    x = x[x["diag_zero_rate"] < diag_zero_rate]
+    x = x[x["diag_NA_rate"] < args.diag_NA_rate]
 
     return x
 
@@ -144,7 +144,7 @@ def generate_dataset(args: argparse.Namespace) -> dict:
     # parallel processing of chromosomes
     intervals_list = Parallel(n_jobs=args.n_jobs)(
         delayed(process_chromosome)(
-            chrom, mat, span_size, step_size, resolution, args.diag_zero_rate
+            chrom, mat, span_size, step_size, resolution, args.diag_NA_rate
         )
         for chrom in chroms
     )

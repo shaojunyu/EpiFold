@@ -99,7 +99,7 @@ def build_parser() -> argparse.ArgumentParser:
     data.add_argument(
         "--random_nan_threshold",
         type=float,
-        default=0.2,
+        default=0.01,
         help="NaN-ratio threshold for random sampling.",
     )
 
