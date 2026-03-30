@@ -82,4 +82,17 @@ PYTHONPATH=src python -m epifold.training.train \
     --model_params manuscript/benchmark/corigami/epifold_config.yaml \
     --output_dir tmp/corigami/EpiFold_IMR90 \
     --pearson_loss_weight 1
+
+PYTHONPATH=src python -m epifold.training.train \
+    --cool_files tmp/corigami/data/4DNFIJTOIGOI.mcool \
+    --target_normalization log2 \
+    --val_chroms chr10 --test_chroms chr15 \
+    --window_size 2_100_000 --resolution 5_000 \
+    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 400 \
+    --batch_size 2 \
+    --max_epochs 200 --patience 20 --learning_rate 0.0003 \
+    --random_samples_per_epoch 3000 \
+    --model_params manuscript/benchmark/corigami/epifold_config.yaml \
+    --output_dir tmp/corigami/EpiFold_IMR90_Seq_Only \
+    --pearson_loss_weight 1
 ```
