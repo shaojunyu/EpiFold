@@ -59,7 +59,7 @@ bedGraphToBigWig data/CTCF_ChIP_HCT116_6h.bedgraph hg38.chrom.sizes data/CTCF_Ch
 PYTHONPATH=src python -m epifold.training.train \
     --cool_files tmp/chia_pet/data/ChIA_PET_0h_Rep1.mcool,tmp/chia_pet/data/ChIA_PET_0h_Rep2.mcool \
     --target_normalization log2 \
-    --bw_files tmp/chia_pet/data/CTCF_ChIP_HCT116_0h.bw,tmp/chia_pet/data/CTCF_ChIP_HCT116_0h.bw \
+    --bw_files tmp/chia_pet/data/CTCF_ChIP_HCT116_0h.bw \
     --window_size 2_000_000 --resolution 5_000 \
     --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
     --batch_size 2 \
