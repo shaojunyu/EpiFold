@@ -135,13 +135,32 @@ class ChromatinInteractionDataset(Dataset):
             self.random_samples_per_epoch = int(self.random_samples_per_epoch)  # type: ignore
             self.random_window_bp = self.random_window_bins * self.resolution
             self.random_bin_df = self.target_source.coolers[0].bins()[:]
+            # Normalise cooler chrom names to internal "chr" convention
+            self.random_bin_df["chrom"] = self.random_bin_df["chrom"].map(
+                self._to_internal_chrom
+            )
             if self.use_chroms is not None:
+                # use_chroms already uses internal "chr" convention
                 self.random_bin_df = self.random_bin_df[
                     self.random_bin_df["chrom"].isin(self.use_chroms)
                 ].reset_index(drop=True)
                 logger.info("Random mode restricted to chroms: %s", self.use_chroms)
+                if len(self.random_bin_df) == 0:
+                    cool_chroms_sample = (
+                        self.target_source.coolers[0].chroms()[:]["name"].tolist()[:5]
+                    )
+                    raise ValueError(
+                        f"random_bin_df is empty after chromosome filtering. "
+                        f"use_chroms={self.use_chroms[:5]}..., "
+                        f"cooler chroms (first 5)={cool_chroms_sample}..."
+                    )
         else:
-            # Filter fixed intervals by use_chroms
+            # Normalise fixed-interval chrom names to internal "chr" convention
+            if self.intervals is not None:
+                self.intervals["chrom"] = self.intervals["chrom"].map(
+                    self._to_internal_chrom
+                )
+            # Filter fixed intervals by use_chroms (both in internal convention)
             if self.use_chroms is not None and self.intervals is not None:
                 self.intervals = self.intervals[
                     self.intervals["chrom"].isin(self.use_chroms)
@@ -155,49 +174,55 @@ class ChromatinInteractionDataset(Dataset):
     # ------------------------------------------------------------------
     # Chrom naming
     # ------------------------------------------------------------------
+    #
+    # Internal convention: always "chr1", "chr2", … (matching HG38_CHROM_SIZES).
+    # External resources (cooler files) may use a different convention.
+    # Conversion happens only at the boundary when fetching from external
+    # resources.
+    # ------------------------------------------------------------------
 
     def _detect_chrom_naming(self) -> None:
+        """Detect whether the cooler file uses 'chr' prefix."""
         cool_chroms = self.target_source.coolers[0].chroms()[:]["name"].tolist()
         self._cool_has_chr_prefix = any(c.startswith("chr") for c in cool_chroms)
 
-        if self.intervals is not None:
-            self._interval_has_chr_prefix = any(
-                str(c).startswith("chr") for c in self.intervals["chrom"].astype(str)
-            )
+    @staticmethod
+    def _to_internal_chrom(chrom: str) -> str:
+        """Convert any chromosome name to internal 'chr'-prefixed convention."""
+        chrom = str(chrom)
+        if not chrom.startswith("chr"):
+            return f"chr{chrom}"
+        return chrom
+
+    def _to_cool_chrom(self, chrom: str) -> str:
+        """Convert internal 'chr'-prefixed name to the cooler's convention."""
+        chrom = str(chrom)
+        if self._cool_has_chr_prefix:
+            # Cooler expects 'chr' prefix — ensure it's present
+            if not chrom.startswith("chr"):
+                return f"chr{chrom}"
+            return chrom
         else:
-            self._interval_has_chr_prefix = self._cool_has_chr_prefix
-
-    def _convert_chrom_name(self, chrom: str) -> str:
-        """Convert interval chromosome name to cool file convention."""
-        chrom = str(chrom)
-        has_chr = chrom.startswith("chr")
-        if self._cool_has_chr_prefix and not has_chr:
-            return f"chr{chrom}"
-        if not self._cool_has_chr_prefix and has_chr:
-            return chrom[3:]
-        return chrom
-
-    def _convert_cool_to_interval_chrom(self, chrom: str) -> str:
-        """Convert cool chromosome name to interval/genome convention."""
-        chrom = str(chrom)
-        has_chr = chrom.startswith("chr")
-        if self._interval_has_chr_prefix and not has_chr:
-            return f"chr{chrom}"
-        if not self._interval_has_chr_prefix and has_chr:
-            return chrom[3:]
-        return chrom
+            # Cooler uses bare names — strip 'chr' if present
+            if chrom.startswith("chr"):
+                return chrom[3:]
+            return chrom
 
     # ------------------------------------------------------------------
     # Random sampling
     # ------------------------------------------------------------------
 
     def _sample_random_interval(self) -> tuple[str, int, int]:
+        """Sample a random genomic interval.
+
+        Returns chromosome in internal 'chr'-prefixed convention.
+        """
         rng = np.random.default_rng()
-        matrix_fetcher = self.target_source.coolers[0].matrix()
+        matrix_fetcher = self.target_source.coolers[0].matrix(balance=False)
 
         for _ in range(self.random_max_retries):
             row = self.random_bin_df.iloc[int(rng.integers(0, len(self.random_bin_df)))]
-            chrom = str(row["chrom"])
+            chrom = str(row["chrom"])  # internal "chr" convention
             start = int(row["start"])
             end = start + self.random_window_bp
 
@@ -205,7 +230,9 @@ class ChromatinInteractionDataset(Dataset):
             if end > chrom_len:
                 continue
 
-            mat = matrix_fetcher.fetch((chrom, start, end))
+            # Convert to cooler convention at the fetch boundary
+            cool_chrom = self._to_cool_chrom(chrom)
+            mat = matrix_fetcher.fetch((cool_chrom, start, end))
             diag = np.diag(mat)
             nan_ratio = float(np.isnan(diag).sum() / len(diag))
 
@@ -226,6 +253,7 @@ class ChromatinInteractionDataset(Dataset):
     # ------------------------------------------------------------------
 
     def _apply_stochastic_augmentation(self, chrom: str, start: int, end: int) -> dict:
+        """Apply random RC and/or shift. *chrom* is in internal 'chr' convention."""
         apply_rc = (self.rc_prob > 0) and (np.random.random() < self.rc_prob)
         shift = 0
 
@@ -283,17 +311,15 @@ class ChromatinInteractionDataset(Dataset):
         return len(self.intervals)
 
     def __getitem__(self, idx: int):
-        # ---- 1. Resolve original coordinates ----
+        # ---- 1. Resolve original coordinates (internal "chr" convention) ----
         if self.random_mode:
-            cool_chrom, start, end = self._sample_random_interval()
-            chrom = self._convert_cool_to_interval_chrom(cool_chrom)
+            chrom, start, end = self._sample_random_interval()
         else:
             assert self.intervals is not None
             interval = self.intervals.iloc[idx]
-            chrom = interval.chrom
+            chrom = str(interval.chrom)  # already in internal "chr" convention
             start = int(interval.start)
             end = int(interval.end)
-            cool_chrom = self._convert_chrom_name(chrom)
 
         # ---- 2. Stochastic augmentation ----
         aug = self._apply_stochastic_augmentation(chrom, start, end)
@@ -314,7 +340,8 @@ class ChromatinInteractionDataset(Dataset):
         if self.prediction_mode:
             return seq
 
-        # ---- 4. Fetch target (uses original un-shifted region) ----
+        # ---- 4. Fetch target — convert to cooler convention at the boundary ----
+        cool_chrom = self._to_cool_chrom(chrom)
         label = self._fetch_target(cool_chrom, start, end, apply_rc)
 
         return seq, label
