@@ -1,6 +1,9 @@
 import numpy as np
 import warnings
 
+# Track if boundary_mode warning has been shown
+_boundary_mode_warning_shown = False
+
 
 def MSE(y_true, y_pred):
     return np.mean((y_true - y_pred) ** 2)
@@ -54,7 +57,9 @@ def __set_diag(arr, x, i=0, copy=False):
 
 
 # This function is adapted from cooltools.api.insulation.py
-def insulation_score_from_matrix(mat, window=10, ignore_diags=2, norm_by_median=True):
+def insulation_score_from_matrix(
+    mat, window=10, ignore_diags=2, norm_by_median=True, boundary_mode="nan"
+):
     """
     Calculate insulation score from a dense square contact matrix.
     Insulation score is defined as the mean of the contacts in the bin
@@ -80,11 +85,37 @@ def insulation_score_from_matrix(mat, window=10, ignore_diags=2, norm_by_median=
         If True, normalize the insulation score by its NaN-median.
         The default is True.
 
+    boundary_mode : str, optional
+        How to handle boundary positions where the diamond window is incomplete.
+        - "nan": Set boundary positions to NaN (default, recommended).
+        - "compute": Compute scores using partial windows at boundaries.
+          Note: This may introduce edge artifacts.
+        The default is "nan".
+
     Returns
     -------
     score : ndarray
         An array of insulation scores, normalized by the median if `norm_by_median` is True.
+        If boundary_mode="nan", the first (window-1) and last (window-1) positions
+        will be NaN due to incomplete diamond windows at the boundaries.
     """
+    global _boundary_mode_warning_shown
+
+    if boundary_mode not in ("nan", "compute"):
+        raise ValueError(
+            f"boundary_mode must be 'nan' or 'compute', got '{boundary_mode}'"
+        )
+
+    if boundary_mode == "compute" and not _boundary_mode_warning_shown:
+        warnings.warn(
+            "boundary_mode='compute' uses partial windows at matrix boundaries, "
+            "which may introduce edge artifacts in the insulation score. "
+            "Consider using boundary_mode='nan' (default) for more reliable results.",
+            UserWarning,
+            stacklevel=2,
+        )
+        _boundary_mode_warning_shown = True
+
     # Ensure matrix is float type to handle NaN values
     mat = mat.astype(float)
 
@@ -98,11 +129,20 @@ def insulation_score_from_matrix(mat, window=10, ignore_diags=2, norm_by_median=
 
         N = mat.shape[0]
         score = np.nan * np.ones(N)
-        for i in range(0, N):
-            lo = max(0, i + 1 - window)
-            hi = min(i + window, N)
-            # nanmean of interactions to reduce the effect of bad bins
-            score[i] = np.nanmean(mat[lo : i + 1, i:hi])
+
+        if boundary_mode == "nan":
+            # Only iterate over positions where the diamond window is complete
+            # Positions 0 to window-2 and N-window+1 to N-1 will remain NaN
+            for i in range(window - 1, N - window + 1):
+                # Diamond region: rows [i-window+1, i], cols [i, i+window-1]
+                score[i] = np.nanmean(mat[i - window + 1 : i + 1, i : i + window])
+        else:  # boundary_mode == "compute"
+            # Compute scores for all positions, including partial windows at boundaries
+            for i in range(0, N):
+                lo = max(0, i + 1 - window)
+                hi = min(i + window, N)
+                score[i] = np.nanmean(mat[lo : i + 1, i:hi])
+
         if norm_by_median:
             score /= np.nanmedian(score)
 
