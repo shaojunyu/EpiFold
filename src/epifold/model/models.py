@@ -46,8 +46,8 @@ class EpiFoldModel(nn.Module):
         n_tasks: int = 1,  # number of tasks, default is 1
         diagonal_offset: int = 0,  # offset for the diagonal, used to ignore the first n diagonals.
         use_symmetric2d: bool = True,  # whether to use symmetric2d layer
-        rel_pos_dim: int = None,  # dim of rel pos embeddings. Defaults to transformer_params['n_pos_features']
-        max_rel_dist: int = 2000,  # maximum relative distance for embeddings
+        # rel_pos_dim: int = None,  # dim of rel pos embeddings. Defaults to transformer_params['n_pos_features']
+        # max_rel_dist: int = 1000,  # maximum relative distance for embeddings
         num_1d_features: int = 0,  # number of auxiliary 1D targets
         encoder_params: dict = {
             "n_blocks": 11,
@@ -157,12 +157,10 @@ class EpiFoldModel(nn.Module):
             self.symmetric2d = nn.Identity()
 
         # Add relative positional encoding
-        self.rel_pos_dim = (
-            transformer_params.get("n_pos_features", 32)
-            if rel_pos_dim is None
-            else rel_pos_dim
-        )
-        self.max_rel_dist = max_rel_dist
+        self.rel_pos_dim = transformer_params.get("n_pos_features", 32)
+        self.max_rel_dist = (
+            input_seq_len // chunk_size + 1
+        )  # max relative distance in number of chunks
         if self.rel_pos_dim > 0:
             self.rel_pos_emb = nn.Embedding(self.max_rel_dist, self.rel_pos_dim)
 
