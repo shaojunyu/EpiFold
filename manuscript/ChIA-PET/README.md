@@ -67,5 +67,17 @@ PYTHONPATH=src python -m epifold.training.train \
     --random_samples_per_epoch 3000 \
     --model_params manuscript/ChIA-PET/epifold_config.yaml \
     --output_dir tmp/chia_pet/EpiFold_HCT116 \
-    --pearson_loss_weight 1
+    --pearson_loss_weight 0
+
+PYTHONPATH=src python -m epifold.training.train \
+    --cool_files tmp/chia_pet/data/ChIA_PET_0h_Rep1.mcool,tmp/chia_pet/data/ChIA_PET_0h_Rep2.mcool \
+    --target_normalization log2 \
+    --window_size 2_000_000 --resolution 5_000 \
+    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+    --batch_size 2 \
+    --max_epochs 200 --patience 20 --learning_rate 0.0003 \
+    --random_samples_per_epoch 3000 \
+    --model_params manuscript/ChIA-PET/epifold_config.yaml \
+    --output_dir tmp/chia_pet/EpiFold_HCT116_Seq_Only \
+    --pearson_loss_weight 0
 ```
