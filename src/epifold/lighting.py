@@ -301,7 +301,7 @@ class EpiFoldLightning(pl.LightningModule):
         return trainer
 
     def predict_on_dataset(
-        self, dataset, batch_size=2, num_workers=8, devices="cpu"
+        self, dataset, batch_size=2, num_workers=8, devices="auto", accelerator="auto"
     ) -> numpy.ndarray:
         torch.set_float32_matmul_precision("medium")
         # set dataset to prediction mode
@@ -314,7 +314,7 @@ class EpiFoldLightning(pl.LightningModule):
             shuffle=False,
             num_workers=num_workers,
         )
-        trainer = pl.Trainer(devices=devices)
+        trainer = pl.Trainer(devices=devices, accelerator=accelerator)
         # predict
         predictions = (
             torch.concat(trainer.predict(self, dataloader)).detach().cpu().numpy()
