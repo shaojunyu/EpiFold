@@ -1,13 +1,12 @@
-numpy
-pandas
-genomepy
+grelu==1.1.0
 torch==2.6.0
-enformer-pytorch
-pytorch-lightning
-grelu==1.0.10
-cooler
-einops
-opt-einsum
-lxml
-cooltools
 tensorboard
+cooltools
+pyranges
+# numpy
+# pandas
+# genomepy
+# cooler
+# einops
+# opt-einsum
+# lxml
