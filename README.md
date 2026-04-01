@@ -1,3 +1,7 @@
+<p align="center">
+	<img src="imgs/epifold_icon.png" alt="EpiFold icon" width="300" />
+</p>
+
 # EpiFold
 
 Predicting distal regulatory contacts from DNA sequences and epigenetic features using deep learning.
