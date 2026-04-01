@@ -1,6 +1,6 @@
 # EpiFold
 
-Predicting distal regulatory contacts from DNA sequences using deep learning.
+Predicting distal regulatory contacts from DNA sequences and epigenetic features using deep learning.
 
 ## Environment setup
 
@@ -20,18 +20,10 @@ pip3 install -r requirements.txt
 python3 -c "import torch; print(torch.__version__)"
 # check the CUDA version
 python3 -c "import torch; print(torch.version.cuda)"
+# check the GPU availability
+python3 -c "import torch; print(torch.cuda.is_available())"
 ```
 
 ## Authors
 
 - Shaojun Yu ([shaojun.yu@northwestern.edu](mailto:shaojun.yu@northwestern.edu))
-
-## TODO
-
-- [ ] bf16/float16 support
-- [ ] decoder, final dilation (16, 32, 64)?
-- [ ] lora, quantization, pruning?
-
-- [ ] Heterogeneous input channels (DNA + CHIP-seq + ATAC-seq). Normalization issue.
-- [x] Add Crop to the dataset class, enable longer contexts.
-- [x] use observed_over_expected as dataset targets. (https://github.com/calico/basenji/blob/master/bin/akita_data_read.py)
