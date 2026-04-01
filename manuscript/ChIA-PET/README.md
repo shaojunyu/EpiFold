@@ -80,4 +80,6 @@ PYTHONPATH=src python -m epifold.training.train \
     --model_params manuscript/ChIA-PET/epifold_config.yaml \
     --output_dir tmp/chia_pet/EpiFold_HCT116_Seq_Only \
     --pearson_loss_weight 0
+
+python3 manuscript/src/preprocess.py --cool_file tmp/chia_pet/data/ChIA_PET_0h_Rep1.mcool --output_dir tmp/chia_pet/ChIA_PET_0h_Rep1_Preprocessed --span_size 2_000_000 --resolution 5_000 --step_size 500_000
 ```
