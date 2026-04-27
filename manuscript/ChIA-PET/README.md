@@ -5,21 +5,23 @@ data: https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE158897
 cell line: HCT116
 ChIA-PET target: CTCF
 time point: 0h, 6h
-data type: ChIA-PET (HiC) & CTCF ChIP-seq
+data type: ChIA-PET (HiC) & CTCF ChIP-seq, RAD21 ChIP-seq
 
-| Accession  | Data Type | Time Point | Replicate |
-|------------|-----------|------------|-----------|
-| GSM5983413 | ChIA-PET  | 0h         | Rep1      |
-| GSM5983414 | ChIA-PET  | 0h         | Rep2      |
-| GSM5983415 | ChIA-PET  | 6h         | Rep1      |
-| GSM5983416 | ChIA-PET  | 6h         | Rep2      |
-| GSM5983429 | ChIP-seq  | 0h         | Rep1      |
-| GSM5983430 | ChIP-seq  | 6h         | Rep1      |
-
+| Accession  | Data Type        | Time Point | Replicate |
+|------------|------------------|------------|-----------|
+| GSM5983413 | ChIA-PET (CTCF)  | 0h         | Rep1      |
+| GSM5983414 | ChIA-PET (CTCF)  | 0h         | Rep2      |
+| GSM5983415 | ChIA-PET (CTCF)  | 6h         | Rep1      |
+| GSM5983416 | ChIA-PET (CTCF)  | 6h         | Rep2      |
+| GSM5983429 | ChIP-seq (CTCF)  | 0h         | Rep1      |
+| GSM5983430 | ChIP-seq (CTCF)  | 6h         | Rep1      |
+| GSM5983425 | ChIP-seq (RAD21) | 0h         | Rep1      |
+| GSM5983426 | ChIP-seq (RAD21) | 6h         | Rep1      |
 
 ## Data processing
 
 1. Download the ChIA-PET data and CTCF ChIP-seq data from the GEO database.
+
 ```bash
 mkdir -p tmp/chia_pet/data
 cd tmp/chia_pet
@@ -38,6 +40,12 @@ wget -O data/CTCF_ChIP_HCT116_0h.bedgraph.gz "https://www.ncbi.nlm.nih.gov/geo/d
 
 wget -O data/CTCF_ChIP_HCT116_6h.bedgraph.gz "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSM5983430&format=file&file=GSM5983430%5FCHH0061%2Eq30%2Enr%2Esorted%2Ebedgraph%2Egz"
 
+# Download RAD21 ChIP-seq data
+wget -O data/RAD21_ChIP_HCT116_0h.bedgraph.gz "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSM5983425&format=file&file=GSM5983425%5FCHH0056%2Eq30%2Enr%2Esorted%2Ebedgraph%2Egz"
+
+wget -O data/RAD21_ChIP_HCT116_6h.bedgraph.gz "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSM5983426&format=file&file=GSM5983426%5FCHH0057%2Eq30%2Enr%2Esorted%2Ebedgraph%2Egz"
+
+
 # hic to mcool
 hic2cool convert data/ChIA_PET_0h_Rep1.hic data/ChIA_PET_0h_Rep1.mcool &
 hic2cool convert data/ChIA_PET_0h_Rep2.hic data/ChIA_PET_0h_Rep2.mcool &
@@ -51,15 +59,19 @@ fetchChromSizes hg38 > hg38.chrom.sizes
 gunzip -k data/CTCF_ChIP_HCT116_0h.bedgraph.gz && gunzip -k data/CTCF_ChIP_HCT116_6h.bedgraph.gz
 bedGraphToBigWig data/CTCF_ChIP_HCT116_0h.bedgraph hg38.chrom.sizes data/CTCF_ChIP_HCT116_0h.bw 
 bedGraphToBigWig data/CTCF_ChIP_HCT116_6h.bedgraph hg38.chrom.sizes data/CTCF_ChIP_HCT116_6h.bw
+gunzip -k data/RAD21_ChIP_HCT116_0h.bedgraph.gz && gunzip -k data/RAD21_ChIP_HCT116_6h.bedgraph.gz
+bedGraphToBigWig data/RAD21_ChIP_HCT116_0h.bedgraph hg38.chrom.sizes data/RAD21_ChIP_HCT116_0h.bw
+bedGraphToBigWig data/RAD21_ChIP_HCT116_6h.bedgraph hg38.chrom.sizes data/RAD21_ChIP_HCT116_6h.bw
 ```
 
 ## Train EpiFold model on ChIA-PET 0h data and predict on 6h data
 
 ```python
+# Seq + ChIP model
 PYTHONPATH=src python -m epifold.training.train \
     --cool_files tmp/chia_pet/data/ChIA_PET_0h_Rep1.mcool,tmp/chia_pet/data/ChIA_PET_0h_Rep2.mcool \
     --target_normalization log2 \
-    --bw_files tmp/chia_pet/data/CTCF_ChIP_HCT116_0h.bw \
+    --bw_files tmp/chia_pet/data/CTCF_ChIP_HCT116_0h.bw,tmp/chia_pet/data/RAD21_ChIP_HCT116_0h.bw \
     --window_size 2_000_000 --resolution 5_000 \
     --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
     --batch_size 2 \
@@ -69,6 +81,7 @@ PYTHONPATH=src python -m epifold.training.train \
     --output_dir tmp/chia_pet/EpiFold_HCT116 \
     --pearson_loss_weight 0
 
+# Sequence-only model
 PYTHONPATH=src python -m epifold.training.train \
     --cool_files tmp/chia_pet/data/ChIA_PET_0h_Rep1.mcool,tmp/chia_pet/data/ChIA_PET_0h_Rep2.mcool \
     --target_normalization log2 \
