@@ -67,18 +67,34 @@ bedGraphToBigWig data/RAD21_ChIP_HCT116_6h.bedgraph hg38.chrom.sizes data/RAD21_
 ## Train EpiFold model on ChIA-PET 0h data and predict on 6h data
 
 ```python
-# Seq + ChIP model
+# Seq + ChIP (CTCF + RAD21)
 PYTHONPATH=src python -m epifold.training.train \
     --cool_files tmp/chia_pet/data/ChIA_PET_0h_Rep1.mcool,tmp/chia_pet/data/ChIA_PET_0h_Rep2.mcool \
     --target_normalization log2 \
     --bw_files tmp/chia_pet/data/CTCF_ChIP_HCT116_0h.bw,tmp/chia_pet/data/RAD21_ChIP_HCT116_0h.bw \
+    --bw_transforms log,log \
     --window_size 2_000_000 --resolution 5_000 \
     --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
     --batch_size 2 \
     --max_epochs 200 --patience 20 --learning_rate 0.0003 \
     --random_samples_per_epoch 3000 \
     --model_params manuscript/ChIA-PET/epifold_config.yaml \
-    --output_dir tmp/chia_pet/EpiFold_HCT116 \
+    --output_dir tmp/chia_pet/EpiFold_HCT116_CTCF_RAD21 \
+    --pearson_loss_weight 0
+
+# Seq + RAD21 model
+PYTHONPATH=src python -m epifold.training.train \
+    --cool_files tmp/chia_pet/data/ChIA_PET_0h_Rep1.mcool,tmp/chia_pet/data/ChIA_PET_0h_Rep2.mcool \
+    --target_normalization log2 \
+    --bw_files tmp/chia_pet/data/RAD21_ChIP_HCT116_0h.bw \
+    --bw_transforms log \
+    --window_size 2_000_000 --resolution 5_000 \
+    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+    --batch_size 2 \
+    --max_epochs 200 --patience 20 --learning_rate 0.0003 \
+    --random_samples_per_epoch 3000 \
+    --model_params manuscript/ChIA-PET/epifold_config.yaml \
+    --output_dir tmp/chia_pet/EpiFold_HCT116_RAD21 \
     --pearson_loss_weight 0
 
 # Sequence-only model

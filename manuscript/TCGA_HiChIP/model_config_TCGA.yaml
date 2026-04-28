@@ -1,0 +1,43 @@
+# Model config for TCGA HiChIP training
+# Input: 4Mb window, 10kb resolution (chunk_size=10000), 400x400 output matrix
+# Data: H3K27ac HiChIP from TCGA cancer samples, with optional CNV input channel
+
+embedding_dim: 128
+overlap_size: 200
+
+encoder_params:
+    n_blocks: 12
+    stem_kernel_size: 11
+    stem_channels: 128
+    channel_init: 96
+    kernel_size: 3
+    norm: True
+    pool_func: max
+    pool_size: 2
+    residual: True
+    act_func: gelu
+    order: ACNDR
+
+transformer_params:
+    n_blocks: 4
+    n_heads: 8
+    n_pos_features: 32
+    key_len: 64
+    value_len: 64
+    pos_dropout: 0.01
+    attn_dropout: 0.05
+    ff_dropout: 0.05
+
+decoder_params:
+    n_blocks: 7
+    stem_channels: 128
+    stem_kernel_size: 3
+    channel_init: 96
+    bottleneck: True
+    kernel_size: 3
+    dilation_mult: 2
+    norm: True
+    residual: True
+    dropout: 0.05
+    act_func: gelu
+    order: ACNDR

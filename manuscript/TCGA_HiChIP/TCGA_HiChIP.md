@@ -48,14 +48,14 @@ done
 ## Data Preprocessing
 
 ```bash
-for mcool_file in paper/data/TCGA_HiChIP/mcool/*T1_H3K27ac.allValidPairs.mcool; do
+for mcool_file in manuscript/data/TCGA_HiChIP/mcool/*T1_H3K27ac.allValidPairs.mcool; do
     sample_name=$(basename $mcool_file | sed 's/.allValidPairs.mcool//')
     
     # Optional: split into different cancer types if you know them from sample_name
-    output_dir="paper/data/processed/TCGA/${sample_name}"
+    output_dir="manuscript/data/processed/TCGA/${sample_name}"
     
     echo "Processing $sample_name ..."
-    python paper/src/preprocess.py \
+    python manuscript/src/preprocess.py \
         --cool_file $mcool_file \
         --resolution 10_000 \
         --span_size 4_000_000 \
@@ -67,93 +67,72 @@ done
 
 ## Model Training
 
+5 BRCA samples with mcool > 500M and matching CNV data:
+
+| Sample | mcool size | CNV file |
+|--------|-----------|----------|
+| BRCA-8D1E6006-85CB-484A-8B5C-30766D90137B-X005-S02-B1-T1_H3K27ac | 521M | 278a53ec-162d-45bf-a3b6-bb259ac1f1a8.wgs.ASCAT.copy_number_variation.seg.txt |
+| BRCA-94AF19F0-1F2A-41EC-8CB6-96C76227811F-X003-S01-B1-T1_H3K27ac | 772M | a1cd3939-84bf-4f36-acc1-75347ed8bff6.wgs.ASCAT.copy_number_variation.seg.txt |
+| BRCA-C147AAD5-A8F1-41D5-8709-21820BE50902-X005-S01-B1-T1_H3K27ac | 514M | a7c26dde-f8c4-4534-9c04-a90203311791.wgs.ASCAT.copy_number_variation.seg.txt |
+| BRCA-C9C8D426-A3FD-4455-89A9-768BC01D66A9-X003-S02-B1-T1_H3K27ac | 565M | 6b20f4a5-91c3-482f-a923-6be878ec942f.wgs.ASCAT.copy_number_variation.seg.txt |
+| BRCA-DD69EDE9-142D-46E2-AA06-58D07D3230FB-X002-S04-B1-T1_H3K27ac | 632M | 0af39534-c671-4121-8ca6-dbdb27ec78a5.wgs.ASCAT.copy_number_variation.seg.txt |
+
 ```bash
-# Train models for BRCA samples with matching CNV data
-# Only samples with mcool file > 500M
-# Uses the hic_cnv_mapping.tsv file that maps HiC files to CNV files
+OUTPUT_BASE="tmp/TCGA_HiChIP"
+MODEL_CONFIG="manuscript/TCGA_HiChIP/model_config_TCGA.yaml"
+MCOOL_DIR="manuscript/data/TCGA_HiChIP/mcool"
+CNV_DIR="manuscript/data/TCGA_HiChIP/WGS_ASCAT_CNV_calls"
 
-MAPPING_FILE="paper/data/TCGA_HiChIP/hic_cnv_mapping.tsv"
-OUTPUT_BASE="tmp/EpiFold/TCGA/Mar8"
-MODEL_CONFIG="tmp/EpiFold/TCGA/model_config_TCGA.yaml"
-MIN_FILE_SIZE=$((500 * 1024 * 1024))  # 500MB in bytes
+declare -A SAMPLES
+SAMPLES["BRCA-8D1E6006-85CB-484A-8B5C-30766D90137B-X005-S02-B1-T1_H3K27ac"]="278a53ec-162d-45bf-a3b6-bb259ac1f1a8.wgs.ASCAT.copy_number_variation.seg.txt"
+SAMPLES["BRCA-94AF19F0-1F2A-41EC-8CB6-96C76227811F-X003-S01-B1-T1_H3K27ac"]="a1cd3939-84bf-4f36-acc1-75347ed8bff6.wgs.ASCAT.copy_number_variation.seg.txt"
+SAMPLES["BRCA-C147AAD5-A8F1-41D5-8709-21820BE50902-X005-S01-B1-T1_H3K27ac"]="a7c26dde-f8c4-4534-9c04-a90203311791.wgs.ASCAT.copy_number_variation.seg.txt"
+SAMPLES["BRCA-C9C8D426-A3FD-4455-89A9-768BC01D66A9-X003-S02-B1-T1_H3K27ac"]="6b20f4a5-91c3-482f-a923-6be878ec942f.wgs.ASCAT.copy_number_variation.seg.txt"
+SAMPLES["BRCA-DD69EDE9-142D-46E2-AA06-58D07D3230FB-X002-S04-B1-T1_H3K27ac"]="0af39534-c671-4121-8ca6-dbdb27ec78a5.wgs.ASCAT.copy_number_variation.seg.txt"
 
-# Read the mapping file and process each sample
-tail -n +2 "$MAPPING_FILE" | while IFS=$'\t' read -r hic_file cnv_file; do
-    # Skip if CNV file is empty (no matching CNV data)
-    if [[ -z "$cnv_file" ]]; then
-        echo "Skipping $hic_file - no matching CNV file"
-        continue
-    fi
-    
-    # Extract sample name from hic file (remove .allValidPairs.hic suffix)
-    sample_name="${hic_file%.allValidPairs.hic}"
-    
-    # Extract cancer type from sample name (e.g., BRCA from BRCA-xxx)
-    cancer_type="${sample_name%%-*}"
-    
-    # Only process BRCA samples
-    if [[ "$cancer_type" != "BRCA" ]]; then
-        continue
-    fi
-    
-    # Construct paths
-    intervals_file="paper/data/processed/TCGA/${sample_name}/intervals.csv"
-    mcool_file="paper/data/TCGA_HiChIP/mcool/${sample_name}.allValidPairs.mcool"
-    cnv_path="paper/data/TCGA_HiChIP/WGS_ASCAT_CNV_calls/${cnv_file}"
-    output_dir="${OUTPUT_BASE}/${sample_name}"
-    
-    # Check if mcool file exists and is > 500M
-    if [[ ! -f "$mcool_file" ]]; then
-        echo "Skipping $sample_name - mcool file not found: $mcool_file"
-        continue
-    fi
-    
-    file_size=$(stat -c %s "$mcool_file" 2>/dev/null || stat -f %z "$mcool_file" 2>/dev/null)
-    if [[ "$file_size" -lt "$MIN_FILE_SIZE" ]]; then
-        echo "Skipping $sample_name - mcool file too small: $(( file_size / 1024 / 1024 ))M < 500M"
-        continue
-    fi
-    
-    # Check if intervals file exists
-    if [[ ! -f "$intervals_file" ]]; then
-        echo "Skipping $sample_name - intervals file not found: $intervals_file"
-        continue
-    fi
-    
-    echo "Training model for: ${cancer_type} - ${sample_name} (mcool: $(( file_size / 1024 / 1024 ))M)"
-    
+for sample_name in "${!SAMPLES[@]}"; do
+    cnv_file="${SAMPLES[$sample_name]}"
+    mcool_file="${MCOOL_DIR}/${sample_name}.allValidPairs.mcool"
+    cnv_path="${CNV_DIR}/${cnv_file}"
+    output_dir="${OUTPUT_BASE}/${sample_name:0:13}"
+
+    echo "Submitting jobs for: ${sample_name}"
+
     # Submit training job WITHOUT CNV
-    srun -p gengpu  -A p32700 -t 2-00:00:00 --gres gpu:2 -c 12 --mem 160G --ntasks-per-node=2 \
-        -J "TCGA_${cancer_type}_${sample_name:0:15}_noCNV" \
-        python paper/src/train.py \
-            --intervals_file "$intervals_file" \
+    srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:1 --constraint=sxm -c 12 --mem 80G \
+        -J "${sample_name:0:13}_noCNV" \
+        --output "${OUTPUT_BASE}/${sample_name:0:13}_noCNV.log" \
+        env PYTHONPATH=src python -m epifold.training.train \
             --cool_files "$mcool_file" \
             --window_size 4_000_000 --resolution 10_000 \
-            --batch_size 2 \
             --target_normalization log2 --use_fold fold0 \
-            --learning_rate 0.0003 --patience 30 \
-            --max_epochs 200 --rc --max_seq_shift 15 --n_shifts_per_sample 2 \
+            --random_samples_per_epoch 3000 \
+            --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+            --batch_size 2 \
+            --max_epochs 200 --patience 30 --learning_rate 0.0003 \
+            --pearson_loss_weight 0 \
             --model_params "$MODEL_CONFIG" \
             --output_dir "${output_dir}_noCNV" &
-    
+
     sleep 2
-    
+
     # Submit training job WITH CNV
-    srun -p gengpu  -A p32700 -t 2-00:00:00 --gres gpu:2 -c 12 --mem 160G --ntasks-per-node=2 \
-        -J "TCGA_${cancer_type}_${sample_name:0:15}_CNV" \
-        python paper/src/train.py \
-            --intervals_file "$intervals_file" \
+    srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:1 --constraint=sxm -c 12 --mem 80G \
+        -J "${sample_name:0:13}_CNV" \
+        --output "${OUTPUT_BASE}/${sample_name:0:13}_CNV.log" \
+        env PYTHONPATH=src python -m epifold.training.train \
             --cool_files "$mcool_file" \
             --window_size 4_000_000 --resolution 10_000 \
-            --batch_size 2 \
             --target_normalization log2 --use_fold fold0 \
-            --learning_rate 0.0003 --patience 30 \
-            --max_epochs 200 --rc --max_seq_shift 15 --n_shifts_per_sample 2 \
+            --random_samples_per_epoch 3000 \
+            --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+            --batch_size 2 \
+            --max_epochs 200 --patience 30 --learning_rate 0.0003 \
+            --pearson_loss_weight 0 \
             --cnv_file "$cnv_path" \
             --model_params "$MODEL_CONFIG" \
             --output_dir "${output_dir}_CNV" &
-    
-    # Add a small delay between job submissions
+
     sleep 2
 done
 
