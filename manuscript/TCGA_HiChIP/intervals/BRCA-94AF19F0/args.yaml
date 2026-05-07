@@ -1,0 +1,11 @@
+balance: false
+cool_file: manuscript/data/TCGA_HiChIP/mcool/BRCA-94AF19F0-1F2A-41EC-8CB6-96C76227811F-X003-S01-B1-T1_H3K27ac.allValidPairs.mcool
+diag_NA_rate: 0.01
+genome: hg38
+min_intervals: 2000
+n_jobs: 8
+only_autosomes: false
+output_dir: manuscript/TCGA_HiChIP/intervals/BRCA-94AF19F0
+resolution: 10000
+span_size: 4000000
+step_size: 500000

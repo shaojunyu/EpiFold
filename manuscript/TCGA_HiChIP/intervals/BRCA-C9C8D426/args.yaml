@@ -1,0 +1,11 @@
+balance: false
+cool_file: manuscript/data/TCGA_HiChIP/mcool/BRCA-C9C8D426-A3FD-4455-89A9-768BC01D66A9-X003-S02-B1-T1_H3K27ac.allValidPairs.mcool
+diag_NA_rate: 0.01
+genome: hg38
+min_intervals: 2000
+n_jobs: 8
+only_autosomes: false
+output_dir: manuscript/TCGA_HiChIP/intervals/BRCA-C9C8D426
+resolution: 10000
+span_size: 4000000
+step_size: 500000

@@ -138,3 +138,40 @@ done
 
 echo "All training jobs submitted!"
 ```
+
+## Interval Generation for Evaluation
+
+为固定验证集生成 `intervals.csv`，输出到 `manuscript/TCGA_HiChIP/intervals/`。
+
+```bash
+source activate /projects/p32700/conda_envs/epifold
+
+MCOOL_DIR="manuscript/data/TCGA_HiChIP/mcool"
+INTERVALS_OUT="manuscript/TCGA_HiChIP/intervals"
+
+declare -A SAMPLES
+SAMPLES["BRCA-8D1E6006"]="BRCA-8D1E6006-85CB-484A-8B5C-30766D90137B-X005-S02-B1-T1_H3K27ac"
+SAMPLES["BRCA-94AF19F0"]="BRCA-94AF19F0-1F2A-41EC-8CB6-96C76227811F-X003-S01-B1-T1_H3K27ac"
+SAMPLES["BRCA-C147AAD5"]="BRCA-C147AAD5-A8F1-41D5-8709-21820BE50902-X005-S01-B1-T1_H3K27ac"
+SAMPLES["BRCA-C9C8D426"]="BRCA-C9C8D426-A3FD-4455-89A9-768BC01D66A9-X003-S02-B1-T1_H3K27ac"
+SAMPLES["BRCA-DD69EDE9"]="BRCA-DD69EDE9-142D-46E2-AA06-58D07D3230FB-X002-S04-B1-T1_H3K27ac"
+
+for short_id in "${!SAMPLES[@]}"; do
+    full_name="${SAMPLES[$short_id]}"
+    mcool_file="${MCOOL_DIR}/${full_name}.allValidPairs.mcool"
+    output_dir="${INTERVALS_OUT}/${short_id}"
+
+    echo "Generating intervals for: ${short_id}"
+    PYTHONPATH=src python manuscript/src/preprocess.py \
+        --cool_file "$mcool_file" \
+        --resolution 10_000 \
+        --span_size 4_000_000 \
+        --step_size 500_000 \
+        --min_intervals 2000 \
+        --diag_NA_rate 0.01 \
+        --output_dir "$output_dir"
+    echo "Done: ${output_dir}/intervals.csv"
+done
+
+echo "All intervals generated!"
+```

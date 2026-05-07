@@ -1,0 +1,11 @@
+balance: false
+cool_file: manuscript/data/TCGA_HiChIP/mcool/BRCA-C147AAD5-A8F1-41D5-8709-21820BE50902-X005-S01-B1-T1_H3K27ac.allValidPairs.mcool
+diag_NA_rate: 0.01
+genome: hg38
+min_intervals: 2000
+n_jobs: 8
+only_autosomes: false
+output_dir: manuscript/TCGA_HiChIP/intervals/BRCA-C147AAD5
+resolution: 10000
+span_size: 4000000
+step_size: 500000
