@@ -1,6 +1,6 @@
 # Application of EpiFold model to ChIA-PET data
 
-data: https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE158897
+data: <https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE158897>
 
 cell line: HCT116
 ChIA-PET target: CTCF
@@ -68,11 +68,11 @@ bedGraphToBigWig data/RAD21_ChIP_HCT116_6h.bedgraph hg38.chrom.sizes data/RAD21_
 
 ```python
 # Seq + ChIP (CTCF + RAD21)
+# --bw_files tmp/chia_pet/data/CTCF_ChIP_HCT116_0h.bw,tmp/chia_pet/data/RAD21_ChIP_HCT116_0h.bw \
 PYTHONPATH=src python -m epifold.training.train \
     --cool_files tmp/chia_pet/data/ChIA_PET_0h_Rep1.mcool,tmp/chia_pet/data/ChIA_PET_0h_Rep2.mcool \
     --target_normalization log2 \
-    --bw_files tmp/chia_pet/data/CTCF_ChIP_HCT116_0h.bw,tmp/chia_pet/data/RAD21_ChIP_HCT116_0h.bw \
-    --bw_transforms log,log \
+    --bw_files tmp/chia_pet/data/HCT116-RAD-mAC-auxin-0h-CTCF-ChIP-seq-Rep1.cpm.bw,tmp/chia_pet/data/HCT116-RAD-mAC-auxin-0h-RAD21-ChIP-seq-Rep1.cpm.bw \
     --window_size 2_000_000 --resolution 5_000 \
     --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
     --batch_size 2 \
