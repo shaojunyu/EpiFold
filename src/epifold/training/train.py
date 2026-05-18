@@ -315,7 +315,12 @@ _DEFAULT_MODEL_PARAMS = dict(
 )
 
 
-def build_model(args: Namespace, train_ds: ChromatinInteractionDataset):
+def build_model(
+    args: Namespace,
+    train_ds: ChromatinInteractionDataset,
+    val_chroms: list[str],
+    test_chroms: list[str],
+):
     """Create the EpiFoldLightning module."""
 
     # Resolve GPU devices
@@ -349,6 +354,13 @@ def build_model(args: Namespace, train_ds: ChromatinInteractionDataset):
             shift_prob=args.shift_prob,
             max_seq_shift=args.max_seq_shift,
         ),
+        # splits — saved so checkpoints are self-describing
+        use_fold=args.use_fold,
+        val_chroms=val_chroms,
+        test_chroms=test_chroms,
+        intervals_file=args.intervals_file,
+        random_samples_per_epoch=args.random_samples_per_epoch,
+        seed=args.seed,
     )
 
     # Model architecture params
@@ -428,7 +440,9 @@ def run_training(args: Namespace) -> None:
     train_ds, val_ds, test_ds = data["train_ds"], data["val_ds"], data["test_ds"]
 
     # ---- model ----
-    lightning_model, devices = build_model(args, train_ds)
+    lightning_model, devices = build_model(
+        args, train_ds, data["val_chroms"], data["test_chroms"]
+    )
 
     # Log model info
     with open(os.path.join(args.output_dir, "model.txt"), "w") as f:
