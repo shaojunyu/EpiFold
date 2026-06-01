@@ -388,6 +388,7 @@ def build_model(
         learning_rate=args.learning_rate,
         weight_decay=args.weight_decay,
         gradient_clip_val=args.gradient_clip_val,
+        accumulate_grad_batches=args.accumulate_grad_batches,
         pearson_loss_weight=args.pearson_loss_weight,
         max_epochs=args.max_epochs,
         output_dir=args.output_dir,

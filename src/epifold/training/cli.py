@@ -211,6 +211,12 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--weight_decay", type=float, default=0.01)
     train.add_argument("--gradient_clip_val", type=float, default=None)
     train.add_argument(
+        "--accumulate_grad_batches",
+        type=int,
+        default=1,
+        help="Gradient accumulation steps. >1 simulates larger batch sizes.",
+    )
+    train.add_argument(
         "--pearson_loss_weight",
         type=float,
         default=0.0,
