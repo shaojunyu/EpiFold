@@ -72,6 +72,10 @@ class LoopParams:
         estimate the local background.
     fold_thresh : float
         Minimum focal enrichment ``obs / expected`` to be a candidate.
+    min_oe : float
+        Minimum distance-normalised O/E (``obs / exp_d``).  Unlike ``min_count``
+        this scales with the distance-decay, so it applies the same relative bar
+        to short- and long-range pixels.  Default 0 (disabled).
     min_count : float
         Absolute (linear) count floor; rejects 1-2 count artefacts.
     nms_radius : int
@@ -96,6 +100,7 @@ class LoopParams:
     donut_w: int = 5
     donut_p: int = 2
     fold_thresh: float = 2.0
+    min_oe: float = 0.0
     min_count: float = 18.0
     nms_radius: int = 2
     fdr: float = 0.01
@@ -241,7 +246,10 @@ def call_loops(
 
     obs, exp_d, oe, lam, fold = _prepare(matrix, params)
     n = obs.shape[0]
-    cand = _candidate_mask(n, params) & (fold >= params.fold_thresh) & (obs >= params.min_count)
+    cand = (_candidate_mask(n, params)
+            & (fold >= params.fold_thresh)
+            & (obs  >= params.min_count)
+            & (oe   >= params.min_oe))
 
     if params.method == "donut":
         cand &= oe >= params.oe_thresh
