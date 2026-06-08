@@ -5,11 +5,11 @@ import pytorch_lightning as pl
 import torch
 import numpy
 from .model.models import EpiFoldModel
+from torchmetrics.functional.regression import pearson_corrcoef
 from torch.utils.data import DataLoader
 import logging
 from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping
 from pytorch_lightning.loggers import CSVLogger, TensorBoardLogger
-from torchmetrics.functional.regression import pearson_corrcoef
 
 
 class EpiFoldLightning(pl.LightningModule):
@@ -80,24 +80,23 @@ class EpiFoldLightning(pl.LightningModule):
             y_hat_flat = y_hat.flatten(start_dim=2)
 
             # 2. Pearson Loss
-            # compute differentiable pearson correlation directly
-            # pearson defaults to averaging over the batch
-            # We add 1e-8 for numerical stability in std calculation
             pearson = pearson_corrcoef(y_hat_flat.reshape(-1), y_flat.reshape(-1))
 
             # Loss = 1 - pearson to encourage high correlation
             pearson_loss = 1.0 - pearson
-            total_loss = mse_loss + pearson_weight * pearson_loss
-
-            self.log(
-                f"{prefix}_pearson_loss",
-                pearson_loss,
-                on_step=(prefix == "train"),
-                on_epoch=True,
-                prog_bar=False,
-                logger=True,
-                sync_dist=True,
-            )
+            if torch.isnan(pearson_loss):
+                total_loss = mse_loss
+            else:
+                total_loss = mse_loss + pearson_weight * pearson_loss
+                self.log(
+                    f"{prefix}_pearson_loss",
+                    pearson_loss,
+                    on_step=(prefix == "train"),
+                    on_epoch=True,
+                    prog_bar=False,
+                    logger=True,
+                    sync_dist=True,
+                )
         else:
             total_loss = mse_loss
 
@@ -252,7 +251,7 @@ class EpiFoldLightning(pl.LightningModule):
 
         trainer = pl.Trainer(
             devices=self.train_params["devices"],
-            # precision="bf16",
+            precision="bf16-mixed",
             max_epochs=self.train_params["max_epochs"],
             gradient_clip_val=self.train_params.get("gradient_clip_val", None),
             logger=[csv_logger, tb_logger],
