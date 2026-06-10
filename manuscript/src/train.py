@@ -223,6 +223,12 @@ def init_args() -> argparse.Namespace:
         choices=["upper_tri", "matrix"],
     )
     parser.add_argument(
+        "--precision",
+        type=str,
+        default="32-true",
+        help="Precision mode for training (e.g. '32-true', 'bf16-mixed', '16-mixed', etc.).",
+    )
+    parser.add_argument(
         "--seed",
         type=int,
         default=42,
@@ -486,6 +492,7 @@ def main():
         "devices": devices,
         "num_workers": 10,
         "learning_rate": args.learning_rate,
+        "precision": args.precision,
         "weight_decay": args.weight_decay,
         "gradient_clip_val": args.gradient_clip_val,
         "max_epochs": args.max_epochs,

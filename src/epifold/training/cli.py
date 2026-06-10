@@ -242,6 +242,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="GPU device IDs (comma-sep) or 'auto'.",
     )
     train.add_argument(
+        "--precision",
+        type=str,
+        default="32-true",
+        help="Precision mode for training (e.g. '32-true', 'bf16-mixed', '16-mixed', etc.).",
+    )
+    train.add_argument(
         "--seed", type=int, default=42, help="Random seed for reproducibility."
     )
 

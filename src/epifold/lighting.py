@@ -251,7 +251,7 @@ class EpiFoldLightning(pl.LightningModule):
 
         trainer = pl.Trainer(
             devices=self.train_params["devices"],
-            precision="bf16-mixed",
+            precision=self.train_params.get("precision", "32-true"),
             max_epochs=self.train_params["max_epochs"],
             gradient_clip_val=self.train_params.get("gradient_clip_val", None),
             logger=[csv_logger, tb_logger],

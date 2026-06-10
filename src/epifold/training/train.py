@@ -386,6 +386,7 @@ def build_model(
         devices=devices,
         num_workers=args.num_workers,
         learning_rate=args.learning_rate,
+        precision=args.precision,
         weight_decay=args.weight_decay,
         gradient_clip_val=args.gradient_clip_val,
         accumulate_grad_batches=args.accumulate_grad_batches,
