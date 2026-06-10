@@ -65,12 +65,69 @@ PYTHONPATH=src python -m epifold.training.train \
   --model_params manuscript/benchmark/akita/epifold_config.yaml \
   --output_dir tmp/akita/EpiFold_train_output \
   --pearson_loss_weight 1
-conda activate /projects/p32700/conda_envs/epifold
+# conda activate /projects/p32700/conda_envs/epifold
+# PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+# PYTHONPATH=src python -m epifold.training.train \
+#   --cool_files tmp/akita/data/coolers/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool,tmp/akita/data/coolers/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
+#   --target_normalization akita \
+#   --window_size 4_096_000 \
+#   --resolution 2048 \
+#   --target_crop_size 32 \
+#   --rc_prob 0.5 --shift_prob 1 --max_seq_shift 100 \
+#   --val_chroms chr10 --test_chroms chr11,chr12 \
+#   --max_epochs 200 --patience 20 --learning_rate 0.0003 \
+#   --batch_size 1 \
+#   --accumulate_grad_batches 4 \
+#   --random_samples_per_epoch 3000 \
+#   --model_params manuscript/benchmark/akita/epifold_config.yaml \
+#   --output_dir tmp/akita/EpiFold_train_output_4_096_000 \
+  # --pearson_loss_weight 1
+
+# PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+# PYTHONPATH=src python -m epifold.training.train \
+#   --cool_files tmp/akita/data/coolers/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool,tmp/akita/data/coolers/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
+#   --target_normalization akita \
+#   --window_size 2_048_000 \
+#   --resolution 2048 \
+#   --target_crop_size 32 \
+#   --rc_prob 0.5 --shift_prob 1 --max_seq_shift 100 \
+#   --val_chroms chr10 --test_chroms chr11,chr12 \
+#   --max_epochs 200 --patience 20 --learning_rate 0.0003 \
+#   --batch_size 2 \
+#   --accumulate_grad_batches 2 \
+#   --random_samples_per_epoch 3000 \
+#   --model_params manuscript/benchmark/akita/epifold_config.yaml \
+#   --output_dir tmp/akita/EpiFold_train_output_2_048_000 \
+#   --pearson_loss_weight 1
+
+# PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+# PYTHONPATH=src python -m epifold.training.train \
+#   --cool_files tmp/akita/data/coolers/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool,tmp/akita/data/coolers/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
+#   --target_normalization akita \
+#   --window_size 4_096_000 \
+#   --resolution 2048 \
+#   --target_crop_size 32 \
+#   --rc_prob 0.5 --shift_prob 1 --max_seq_shift 100 \
+#   --val_chroms chr10 --test_chroms chr11,chr12 \
+#   --max_epochs 200 --patience 20 --learning_rate 0.0003 \
+#   --batch_size 1 \
+#   --accumulate_grad_batches 2 \
+#   --random_samples_per_epoch 2000 \
+#   --model_params manuscript/benchmark/akita/epifold_config_opti.yaml \
+#   --output_dir tmp/akita/EpiFold_train_output_4_096_000_opti \
+#   --pearson_loss_weight 1
+```
+
+### Training with epi-tracks
+
+```bash
+# HFF cell line 4M window
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
 PYTHONPATH=src python -m epifold.training.train \
-  --cool_files tmp/akita/data/coolers/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool,tmp/akita/data/coolers/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
+  --cool_files tmp/akita/data/coolers/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool \
   --target_normalization akita \
   --window_size 4_096_000 \
+  --bw_files manuscript/data/HFFc6/H3K27ac_4DNFINRI6WOL.bw,manuscript/data/HFFc6/H3K4me1_4DNFI3WBAYI7.bw,manuscript/data/HFFc6/H3K4me3_4DNFIVYWZE1W.bw,manuscript/data/HFFc6/CTCF_ENCFF406SZM.bigWig,manuscript/data/HFFc6/H3K27me3_ENCFF792IOR.bigWig,manuscript/data/HFFc6/H3K36me3_ENCFF070SWD.bigWig,manuscript/data/HFFc6/H3K9me3_ENCFF690KUY.bigWig \
   --resolution 2048 \
   --target_crop_size 32 \
   --rc_prob 0.5 --shift_prob 1 --max_seq_shift 100 \
@@ -80,48 +137,29 @@ PYTHONPATH=src python -m epifold.training.train \
   --accumulate_grad_batches 4 \
   --random_samples_per_epoch 3000 \
   --model_params manuscript/benchmark/akita/epifold_config.yaml \
-  --output_dir tmp/akita/EpiFold_train_output_4_096_000 \
+  --output_dir tmp/akita/EpiFold_HFF_train_output_seq_chip_4M \
   --pearson_loss_weight 1
 
+# H1ESC cell line 4M window
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
 PYTHONPATH=src python -m epifold.training.train \
-  --cool_files tmp/akita/data/coolers/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool,tmp/akita/data/coolers/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
-  --target_normalization akita \
-  --window_size 2_048_000 \
-  --resolution 2048 \
-  --target_crop_size 32 \
-  --rc_prob 0.5 --shift_prob 1 --max_seq_shift 100 \
-  --val_chroms chr10 --test_chroms chr11,chr12 \
-  --max_epochs 200 --patience 20 --learning_rate 0.0003 \
-  --batch_size 2 \
-  --accumulate_grad_batches 2 \
-  --random_samples_per_epoch 3000 \
-  --model_params manuscript/benchmark/akita/epifold_config.yaml \
-  --output_dir tmp/akita/EpiFold_train_output_2_048_000 \
-  --pearson_loss_weight 1
-
-PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
-PYTHONPATH=src python -m epifold.training.train \
-  --cool_files tmp/akita/data/coolers/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool,tmp/akita/data/coolers/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
+  --cool_files tmp/akita/data/coolers/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
   --target_normalization akita \
   --window_size 4_096_000 \
+  --bw_files manuscript/data/H1ESC/H3K27ac_4DNFIRN137C9.bw,manuscript/data/H1ESC/CTCF_ENCFF332TNJ.bigWig,manuscript/data/H1ESC/H3K27me3_ENCFF671NVD.bigWig,manuscript/data/H1ESC/H3K36me3_ENCFF370UNF.bigWig,manuscript/data/H1ESC/H3K4me1_ENCFF396RXV.bigWig,manuscript/data/H1ESC/H3K4me3_ENCFF255CGD.bigWig,manuscript/data/H1ESC/H3K9me3_ENCFF350QBK.bigWig \
   --resolution 2048 \
   --target_crop_size 32 \
   --rc_prob 0.5 --shift_prob 1 --max_seq_shift 100 \
   --val_chroms chr10 --test_chroms chr11,chr12 \
   --max_epochs 200 --patience 20 --learning_rate 0.0003 \
   --batch_size 1 \
-  --accumulate_grad_batches 2 \
-  --random_samples_per_epoch 2000 \
-  --model_params manuscript/benchmark/akita/epifold_config_opti.yaml \
-  --output_dir tmp/akita/EpiFold_train_output_4_096_000_opti \
+  --accumulate_grad_batches 4 \
+  --random_samples_per_epoch 3000 \
+  --model_params manuscript/benchmark/akita/epifold_config.yaml \
+  --output_dir tmp/akita/EpiFold_H1ESC_train_output_seq_chip_4M \
   --pearson_loss_weight 1
-```
 
-### Training with epi-tracks
-
-```bash
-# HFF cell line
+# HFF cell line 2M window
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
 PYTHONPATH=src python -m epifold.training.train \
   --cool_files tmp/akita/data/coolers/HFF_hg38_4DNFIP5EUOFX.mapq_30.2048.cool \
@@ -136,10 +174,10 @@ PYTHONPATH=src python -m epifold.training.train \
   --batch_size 4 \
   --random_samples_per_epoch 3000 \
   --model_params manuscript/benchmark/akita/epifold_config.yaml \
-  --output_dir tmp/akita/EpiFold_HFF_train_output_seq_chip \
+  --output_dir tmp/akita/EpiFold_HFF_train_output_seq_chip_2M \
   --pearson_loss_weight 1
 
-# H1ESC cell line
+# H1ESC cell line 2M window
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
 PYTHONPATH=src python -m epifold.training.train \
   --cool_files tmp/akita/data/coolers/H1hESC_hg38_4DNFI1O6IL1Q.mapq_30.2048.cool \
@@ -154,7 +192,7 @@ PYTHONPATH=src python -m epifold.training.train \
   --batch_size 4 \
   --random_samples_per_epoch 3000 \
   --model_params manuscript/benchmark/akita/epifold_config.yaml \
-  --output_dir tmp/akita/EpiFold_H1ESC_train_output_seq_chip \
+  --output_dir tmp/akita/EpiFold_H1ESC_train_output_seq_chip_2M \
   --pearson_loss_weight 1
 
 # HFF cell line, 1M window
@@ -172,7 +210,7 @@ PYTHONPATH=src python -m epifold.training.train \
   --batch_size 4 \
   --random_samples_per_epoch 3000 \
   --model_params manuscript/benchmark/akita/epifold_config.yaml \
-  --output_dir tmp/akita/EpiFold_HFF_train_output_1M_seq_chip \
+  --output_dir tmp/akita/EpiFold_HFF_train_output_seq_chip_1M \
   --pearson_loss_weight 1
 
 # H1ESC cell line, 1M window
@@ -190,7 +228,7 @@ PYTHONPATH=src python -m epifold.training.train \
   --batch_size 4 \
   --random_samples_per_epoch 3000 \
   --model_params manuscript/benchmark/akita/epifold_config.yaml \
-  --output_dir tmp/akita/EpiFold_H1ESC_train_output_1M_seq_chip \
+  --output_dir tmp/akita/EpiFold_H1ESC_train_output_seq_chip_1M \
   --pearson_loss_weight 1
 ```
 

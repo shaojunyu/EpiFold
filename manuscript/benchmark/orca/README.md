@@ -104,4 +104,43 @@ PYTHONPATH=src python -m epifold.training.train \
     --pearson_loss_weight 1 \
     --orca_aux_bed_file tmp/orca/data/resources/h1esc/h1esc.hg38.bed.sorted.gz \
     --orca_aux_features_file tmp/orca/data/resources/h1esc/h1esc.hg38.bed.sorted.features
+
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:1 --constraint="sxm" -c 16 --mem 120G \
+    -J "Orca_8M_HFF_seq_chip" \
+    env PYTHONPATH=src python -m epifold.training.train \
+        --cool_files tmp/orca/data/resources/4DNFI643OYP9.rebinned.mcool \
+        --target_normalization orca \
+        --orca_expected_npy tmp/orca/data/resources/4DNFI643OYP9.rebinned.mcool.expected.res4000.npy \
+        --val_chroms chr8 --test_chroms chr9,chr10 \
+        --window_size 8_000_000 --resolution 4_000 \
+        --rc_prob 0.5 --shift_prob 1 --max_seq_shift 400 \
+        --max_epochs 200 --patience 20 --learning_rate 0.0003 \
+        --random_samples_per_epoch 3000 \
+        --batch_size 1 \
+        --accumulate_grad_batches 2 \
+        --model_params manuscript/benchmark/orca/epifold_config.yaml \
+        --model_params manuscript/benchmark/orca/epifold_config.yaml \
+        --output_dir tmp/orca/EpiFold_HFF_aux_model_8M \
+        --pearson_loss_weight 1 \
+        --orca_aux_bed_file tmp/orca/data/resources/hff/hff.hg38.bed.sorted.gz \
+        --orca_aux_features_file tmp/orca/data/resources/hff/hff.hg38.bed.sorted.features
+
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:1 --constraint="sxm" -c 16 --mem 120G \
+    -J "Orca_8M_H1ESC_seq_chip" \
+    env PYTHONPATH=src python -m epifold.training.train \
+        --cool_files tmp/orca/data/resources/4DNFI9GMP2J8.rebinned.mcool \
+        --target_normalization orca \
+        --orca_expected_npy tmp/orca/data/resources/4DNFI9GMP2J8.rebinned.mcool.expected.res4000.npy \
+        --val_chroms chr8 --test_chroms chr9,chr10 \
+        --window_size 8_000_000 --resolution 4_000 \
+        --rc_prob 0.5 --shift_prob 1 --max_seq_shift 400 \
+        --max_epochs 200 --patience 20 --learning_rate 0.0003 \
+        --random_samples_per_epoch 3000 \
+        --batch_size 1 \
+        --accumulate_grad_batches 2 \
+        --model_params manuscript/benchmark/orca/epifold_config.yaml \
+        --output_dir tmp/orca/EpiFold_H1ESC_aux_model_8M \
+        --pearson_loss_weight 1 \
+        --orca_aux_bed_file tmp/orca/data/resources/h1esc/h1esc.hg38.bed.sorted.gz \
+        --orca_aux_features_file tmp/orca/data/resources/h1esc/h1esc.hg38.bed.sorted.features
 ```
