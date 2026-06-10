@@ -83,6 +83,23 @@ PYTHONPATH=src python -m epifold.training.train \
     --output_dir tmp/corigami/EpiFold_IMR90 \
     --pearson_loss_weight 1
 
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:h100:1 -c 16 --mem 120G \
+    -J corigami_epifold_10M \
+    env PYTHONPATH=src python -m epifold.training.train \
+        --cool_files tmp/corigami/data/4DNFIJTOIGOI.mcool \
+        --target_normalization log2 \
+        --bw_files manuscript/data/IMR90/ATAC_ENCFF282RNO.bigWig,manuscript/data/IMR90/CTCF_ENCFF256DUS.bigWig,manuscript/data/IMR90/H3K27ac_ENCFF663RRL.bigWig,manuscript/data/IMR90/H3K27me3_ENCFF366BVS.bigWig,manuscript/data/IMR90/H3K36me3_ENCFF519FHW.bigWig,manuscript/data/IMR90/H3K4me1_ENCFF221MJG.bigWig,manuscript/data/IMR90/H3K4me3_ENCFF721URL.bigWig,manuscript/data/IMR90/H3K9me3_ENCFF224YHG.bigWig \
+        --val_chroms chr10 --test_chroms chr15 \
+        --window_size 10_000_000 --resolution 10_000 \
+        --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+        --batch_size 1 \
+        --accumulate_grad_batches 2 \
+        --max_epochs 200 --patience 20 --learning_rate 0.0003 \
+        --random_samples_per_epoch 3000 \
+        --model_params manuscript/benchmark/corigami/epifold_config.yaml \
+        --output_dir tmp/corigami/EpiFold_IMR90_10M \
+        --pearson_loss_weight 0
+
 PYTHONPATH=src python -m epifold.training.train \
     --cool_files tmp/corigami/data/4DNFIJTOIGOI.mcool \
     --target_normalization log2 \

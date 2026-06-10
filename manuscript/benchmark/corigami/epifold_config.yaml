@@ -1,7 +1,7 @@
 embedding_dim: 96
 overlap_size: 200
 encoder_params:
-    n_blocks: 12
+    n_blocks: 11
     stem_kernel_size: 11
     stem_channels: 128
     channel_init: 96
