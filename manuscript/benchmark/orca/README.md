@@ -131,13 +131,31 @@ srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:h100:1 -c 16 --mem 120G \
     --target_normalization orca \
     --orca_expected_npy tmp/orca/data/resources/4DNFI9GMP2J8.rebinned.mcool.expected.res4000.npy \
     --val_chroms chr8 --test_chroms chr9,chr10 \
-    --window_size 1_000_000 --resolution 4_000 \
+    --window_size 4_000_000 --resolution 4_000 \
     --rc_prob 0.5 --shift_prob 1 --max_seq_shift 400 \
     --max_epochs 200 --patience 20 --learning_rate 0.0003 \
     --random_samples_per_epoch 3000 \
     --batch_size 2 \
     --model_params manuscript/benchmark/orca/epifold_config.yaml \
     --output_dir tmp/orca/EpiFold_H1ESC_aux_model_4M \
+    --pearson_loss_weight 1 \
+    --orca_aux_bed_file tmp/orca/data/resources/h1esc/h1esc.hg38.bed.sorted.gz \
+    --orca_aux_features_file tmp/orca/data/resources/h1esc/h1esc.hg38.bed.sorted.features
+
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:h100:1 -c 16 --mem 120G \
+    -J "Orca_4M_H1ESC_seq_chip" \
+    env PYTHONPATH=src python -m epifold.training.train \
+    --cool_files tmp/orca/data/resources/4DNFI9GMP2J8.rebinned.mcool \
+    --target_normalization orca \
+    --orca_expected_npy tmp/orca/data/resources/4DNFI9GMP2J8.rebinned.mcool.expected.res4000.npy \
+    --val_chroms chr8 --test_chroms chr9,chr10 \
+    --window_size 4_000_000 --resolution 4_000 \
+    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 400 \
+    --max_epochs 200 --patience 20 --learning_rate 0.0003 \
+    --random_samples_per_epoch 3000 \
+    --batch_size 2 \
+    --model_params manuscript/benchmark/orca/epifold_config2.yaml \
+    --output_dir tmp/orca/EpiFold_H1ESC_aux_model_4M_64_pos_embedding \
     --pearson_loss_weight 1 \
     --orca_aux_bed_file tmp/orca/data/resources/h1esc/h1esc.hg38.bed.sorted.gz \
     --orca_aux_features_file tmp/orca/data/resources/h1esc/h1esc.hg38.bed.sorted.features
