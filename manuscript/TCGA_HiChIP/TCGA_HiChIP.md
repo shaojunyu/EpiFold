@@ -52,14 +52,14 @@ for mcool_file in manuscript/data/TCGA_HiChIP/mcool/*T1_H3K27ac.allValidPairs.mc
     sample_name=$(basename $mcool_file | sed 's/.allValidPairs.mcool//')
     
     # Optional: split into different cancer types if you know them from sample_name
-    output_dir="manuscript/data/processed/TCGA/${sample_name}"
+    output_dir="manuscript/data/processed/TCGA/${sample_name}_10M"
     
     echo "Processing $sample_name ..."
     python manuscript/src/preprocess.py \
         --cool_file $mcool_file \
         --resolution 10_000 \
-        --span_size 4_000_000 \
-        --step_size 1_000_000 \
+        --span_size 10_000_000 \
+        --step_size 2_000_000 \
         --min_intervals 2000 \
         --output_dir $output_dir
 done
@@ -99,39 +99,41 @@ for sample_name in "${!SAMPLES[@]}"; do
     echo "Submitting jobs for: ${sample_name}"
 
     # Submit training job WITHOUT CNV
-    srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:1 --constraint=sxm -c 12 --mem 80G \
-        -J "${sample_name:0:13}_noCNV" \
-        --output "${OUTPUT_BASE}/${sample_name:0:13}_noCNV.log" \
+    srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:h100:1 -c 12 --mem 80G \
+        -J "${sample_name:0:13}_noCNV_8M" \
+        --output "${OUTPUT_BASE}/${sample_name:0:13}_noCNV_8M.log" \
         env PYTHONPATH=src python -m epifold.training.train \
             --cool_files "$mcool_file" \
-            --window_size 4_000_000 --resolution 10_000 \
+            --window_size 8_000_000 --resolution 10_000 \
             --target_normalization log2 --use_fold fold0 \
             --random_samples_per_epoch 3000 \
             --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
-            --batch_size 2 \
-            --max_epochs 200 --patience 30 --learning_rate 0.0003 \
+            --batch_size 1 \
+            --accumulate_grad_batches 2 \
+            --max_epochs 200 --patience 20 --learning_rate 0.0003 \
             --pearson_loss_weight 0 \
             --model_params "$MODEL_CONFIG" \
-            --output_dir "${output_dir}_noCNV" &
+            --output_dir "${output_dir}_noCNV_8M" &
 
     sleep 2
 
     # Submit training job WITH CNV
-    srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:1 --constraint=sxm -c 12 --mem 80G \
-        -J "${sample_name:0:13}_CNV" \
-        --output "${OUTPUT_BASE}/${sample_name:0:13}_CNV.log" \
+    srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:h100:1 -c 12 --mem 80G \
+        -J "${sample_name:0:13}_CNV_8M" \
+        --output "${OUTPUT_BASE}/${sample_name:0:13}_CNV_8M.log" \
         env PYTHONPATH=src python -m epifold.training.train \
             --cool_files "$mcool_file" \
-            --window_size 4_000_000 --resolution 10_000 \
+            --window_size 8_000_000 --resolution 10_000 \
             --target_normalization log2 --use_fold fold0 \
             --random_samples_per_epoch 3000 \
             --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
-            --batch_size 2 \
-            --max_epochs 200 --patience 30 --learning_rate 0.0003 \
+            --batch_size 1 \
+            --accumulate_grad_batches 2 \
+            --max_epochs 200 --patience 20 --learning_rate 0.0003 \
             --pearson_loss_weight 0 \
             --cnv_file "$cnv_path" \
             --model_params "$MODEL_CONFIG" \
-            --output_dir "${output_dir}_CNV" &
+            --output_dir "${output_dir}_CNV_8M" &
 
     sleep 2
 done
@@ -159,15 +161,15 @@ SAMPLES["BRCA-DD69EDE9"]="BRCA-DD69EDE9-142D-46E2-AA06-58D07D3230FB-X002-S04-B1-
 for short_id in "${!SAMPLES[@]}"; do
     full_name="${SAMPLES[$short_id]}"
     mcool_file="${MCOOL_DIR}/${full_name}.allValidPairs.mcool"
-    output_dir="${INTERVALS_OUT}/${short_id}"
+    output_dir="${INTERVALS_OUT}/${short_id}_10M"
 
     echo "Generating intervals for: ${short_id}"
     PYTHONPATH=src python manuscript/src/preprocess.py \
         --cool_file "$mcool_file" \
         --resolution 10_000 \
-        --span_size 4_000_000 \
-        --step_size 500_000 \
-        --min_intervals 2000 \
+        --span_size 10_000_000 \
+        --step_size 1_000_000 \
+        --min_intervals 200 \
         --diag_NA_rate 0.01 \
         --output_dir "$output_dir"
     echo "Done: ${output_dir}/intervals.csv"
