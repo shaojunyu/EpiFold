@@ -15,6 +15,7 @@ import pandas as pd
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import matplotlib.ticker
 from tqdm import tqdm
 from joblib import Parallel, delayed
 from scipy.stats import pearsonr
@@ -124,68 +125,157 @@ print(f"{'='*60}")
 
 dist_strat = {}
 
-def _compute_dist_strat_corrs(target, pred, max_dist):
-    scores = []
+# Minimum pooled sample size required to report a correlation at a given distance.
+DIST_MIN_POINTS = 50
+
+
+def _pooled_dist_strat_corrs(targets, preds, max_dist):
+    """Distance-stratified Pearson, pooled across ALL intervals.
+
+    For each diagonal offset d, gather every off-diagonal entry at separation d
+    from every interval into a single (pred, target) vector pair and compute one
+    Pearson. Because the windows are tiled with 4x overlap (see 01_predict.py),
+    each genomic separation is covered by many positions genome-wide, so the
+    estimate stays stable even far from the diagonal -- unlike a per-interval
+    Pearson, where the d-th diagonal of an N x N matrix has only N - d points.
+
+    Returns (corrs, ns): correlation and pooled sample size per distance.
+    """
+    n_bins = targets.shape[1]
+    corrs = np.full(max_dist, np.nan)
+    ns = np.zeros(max_dist, dtype=np.int64)
     for d in range(max_dist):
-        if len(pred) - d < 2:
+        if n_bins - d < 2:
             break
-        diag_p = np.diagonal(pred, offset=d)
-        diag_t = np.diagonal(target, offset=d)
-        mask = ~(np.isnan(diag_p) | np.isnan(diag_t))
-        if mask.sum() < 2:
-            scores.append(np.nan)
-        else:
-            r, _ = pearsonr(diag_p[mask], diag_t[mask])
-            scores.append(r)
-    return np.array(scores)
+        # (N_intervals, n_bins - d) -> flat pooled vector
+        dp = np.diagonal(preds, offset=d, axis1=1, axis2=2).ravel()
+        dt = np.diagonal(targets, offset=d, axis1=1, axis2=2).ravel()
+        mask = np.isfinite(dp) & np.isfinite(dt)
+        m = int(mask.sum())
+        if m >= 2 and np.std(dp[mask]) > 0 and np.std(dt[mask]) > 0:
+            r, _ = pearsonr(dp[mask], dt[mask])
+            corrs[d] = r
+            ns[d] = m
+    return corrs, ns
+
 
 for scale_name in SCALE_ORDER:
     if scale_name not in results:
         continue
-    targets = results[scale_name]["targets_all"]
-    preds = results[scale_name]["preds_all"]
+    targets = np.asarray([t.squeeze() for t in results[scale_name]["targets_all"]])
+    preds = np.asarray([p.squeeze() for p in results[scale_name]["preds_all"]])
     n = len(targets)
-    n_bins = targets[0].shape[0]
+    n_bins = targets.shape[1]
     max_dist = n_bins - 1
 
     print(f"\n  {scale_name} ({n} intervals, {n_bins}x{n_bins}, max_dist={max_dist})...")
 
-    all_corrs = []
-    for i in tqdm(range(n), desc=f"  DistStrat ({scale_name})"):
-        corrs = _compute_dist_strat_corrs(targets[i].squeeze(), preds[i].squeeze(), max_dist)
-        all_corrs.append(corrs)
+    mean_corrs, n_pooled = _pooled_dist_strat_corrs(targets, preds, max_dist)
 
-    max_len = max(len(c) for c in all_corrs)
-    padded = np.full((len(all_corrs), max_len), np.nan)
-    for i, c in enumerate(all_corrs):
-        padded[i, :len(c)] = c
+    # Fisher z-transform 95% CI from the pooled sample size, mapped back to r-space.
+    with np.errstate(invalid="ignore", divide="ignore"):
+        z = np.arctanh(np.clip(mean_corrs, -0.9999, 0.9999))
+        se_z = 1.0 / np.sqrt(np.maximum(n_pooled - 3, 1))
+        corr_low = np.tanh(z - 1.96 * se_z)
+        corr_high = np.tanh(z + 1.96 * se_z)
+    # Symmetric half-width for the existing fill_between plotting code.
+    sem_corrs = (corr_high - corr_low) / 2.0
+    sem_corrs[~np.isfinite(sem_corrs)] = np.nan
 
-    mean_corrs = np.nanmean(padded, axis=0)
-    std_corrs = np.nanstd(padded, axis=0)
-    n_valid = np.sum(~np.isnan(padded), axis=0)
-    sem_corrs = std_corrs / np.sqrt(np.maximum(n_valid, 1))
+    genomic_dists = np.arange(max_dist) * SCALE_CONFIGS[scale_name]["resolution"]
 
-    dist_indices = np.arange(max_len)
-    genomic_dists = dist_indices * SCALE_CONFIGS[scale_name]["resolution"]
-
-    def rolling_mean(arr, window=10):
-        if len(arr) < window:
-            return arr
-        kernel = np.ones(window) / window
-        return np.convolve(arr, kernel, mode="same")
-
-    mean_corrs_smooth = rolling_mean(mean_corrs, window=10)
-    sem_corrs_smooth = rolling_mean(np.nan_to_num(sem_corrs), window=10)
-
-    valid_frac = n_valid / len(all_corrs)
-    good_mask = valid_frac >= 0.1
+    good_mask = n_pooled >= DIST_MIN_POINTS
 
     dist_strat[scale_name] = {
         "distances": genomic_dists[good_mask],
-        "mean_corr": mean_corrs_smooth[good_mask],
-        "sem_corr": sem_corrs_smooth[good_mask],
+        "mean_corr": mean_corrs[good_mask],
+        "sem_corr": sem_corrs[good_mask],
+        "n_points": n_pooled[good_mask],
     }
-    print(f"    Max dist: {genomic_dists[good_mask][-1]/1e6:.1f}Mb, Corr@100kb: {mean_corrs_smooth[10]:.4f}")
+    last_mb = genomic_dists[good_mask][-1] / 1e6 if good_mask.any() else 0.0
+    corr_100kb = mean_corrs[10] if max_dist > 10 else np.nan
+    print(f"    Max dist: {last_mb:.1f}Mb, Corr@100kb: {corr_100kb:.4f}, "
+          f"pooled n@max: {n_pooled[good_mask][-1] if good_mask.any() else 0}")
+
+
+# =====================================================================
+# 2b. Distance-stratified SCC (per-diagonal HiCRep correlation, pooled)
+# =====================================================================
+# Same pooling idea as section 2, but each matrix is first run through the
+# SCC preprocessing pipeline (exp2 -> drop main diagonal -> normalise to sum 1
+# -> h x h mean filter, identical to epifold.metrics.calculate_scc), then the
+# per-diagonal Pearson (HiCRep's rhoD) is pooled across all intervals.
+print(f"\n{'='*60}")
+print(f"2b. Distance-stratified SCC (h={SCC_H}, pooled across intervals)")
+print(f"{'='*60}")
+
+from scipy.ndimage import uniform_filter
+
+
+def _scc_border_correction(n, h):
+    """Vectorised version of the per-pixel border normalisation in
+    epifold.metrics.hicrep.meanFilter (returns the (n, n) correction grid)."""
+    idx = np.arange(n)
+    dist = np.minimum(idx, n - 1 - idx)
+    nDim = h + 1 + np.minimum(dist, h)
+    a = (2 * h + 1) / nDim
+    return np.outer(a, a)
+
+
+def _scc_preprocess(mat_log2, h, corr2d):
+    """exp2 -> drop main diagonal -> normalise -> h x h mean filter."""
+    m = np.exp2(mat_log2).astype(np.float64)
+    np.fill_diagonal(m, 0.0)
+    s = m.sum()
+    if s > 0:
+        m /= s
+    if h > 0:
+        m = uniform_filter(m, size=2 * h + 1, mode="constant") * corr2d
+    return m.astype(np.float32)
+
+
+scc_strat = {}
+
+for scale_name in SCALE_ORDER:
+    if scale_name not in results:
+        continue
+    targets = np.asarray([t.squeeze() for t in results[scale_name]["targets_all"]])
+    preds = np.asarray([p.squeeze() for p in results[scale_name]["preds_all"]])
+    n = len(targets)
+    n_bins = targets.shape[1]
+    max_dist = n_bins - 1
+
+    print(f"\n  {scale_name} ({n} intervals, {n_bins}x{n_bins})...")
+
+    corr2d = _scc_border_correction(n_bins, SCC_H)
+    proc_t = np.empty((n, n_bins, n_bins), dtype=np.float32)
+    proc_p = np.empty((n, n_bins, n_bins), dtype=np.float32)
+    for i in tqdm(range(n), desc=f"  SCC preprocess ({scale_name})"):
+        proc_t[i] = _scc_preprocess(targets[i], SCC_H, corr2d)
+        proc_p[i] = _scc_preprocess(preds[i], SCC_H, corr2d)
+
+    scc_corrs, scc_n = _pooled_dist_strat_corrs(proc_t, proc_p, max_dist)
+
+    with np.errstate(invalid="ignore", divide="ignore"):
+        z = np.arctanh(np.clip(scc_corrs, -0.9999, 0.9999))
+        se_z = 1.0 / np.sqrt(np.maximum(scc_n - 3, 1))
+        sem_scc = (np.tanh(z + 1.96 * se_z) - np.tanh(z - 1.96 * se_z)) / 2.0
+    sem_scc[~np.isfinite(sem_scc)] = np.nan
+
+    genomic_dists = np.arange(max_dist) * SCALE_CONFIGS[scale_name]["resolution"]
+    good_mask = scc_n >= DIST_MIN_POINTS
+
+    scc_strat[scale_name] = {
+        "distances": genomic_dists[good_mask],
+        "mean_corr": scc_corrs[good_mask],
+        "sem_corr": sem_scc[good_mask],
+        "n_points": scc_n[good_mask],
+    }
+    corr_100kb = scc_corrs[10] if max_dist > 10 else np.nan
+    last_mb = genomic_dists[good_mask][-1] / 1e6 if good_mask.any() else 0.0
+    print(f"    Max dist: {last_mb:.1f}Mb, SCC@100kb: {corr_100kb:.4f}")
+
+    del proc_t, proc_p
 
 
 # =====================================================================
@@ -324,6 +414,7 @@ for scale_name in SCALE_ORDER:
             "Pearson": ds["mean_corr"][i],
             "PearsonLower": ds["mean_corr"][i] - ds["sem_corr"][i],
             "PearsonUpper": ds["mean_corr"][i] + ds["sem_corr"][i],
+            "N_points": ds["n_points"][i],
         })
 df_dist_strat = pd.DataFrame(dist_strat_records)
 df_dist_strat.to_csv(os.path.join(RESULTS_DIR, f"multi_scale_distance_stratified_corr_data_{CELL_TYPE}.csv"), index=False)
@@ -354,6 +445,64 @@ pdf_path = os.path.join(RESULTS_DIR, f"multi_scale_distance_stratified_corr_zoom
 plt.savefig(pdf_path, format="pdf", bbox_inches="tight")
 print(f"  Saved: {pdf_path}")
 plt.close()
+
+
+# =====================================================================
+# 5b. Distance-stratified SCC plots
+# =====================================================================
+print(f"\n{'='*60}")
+print("5b. Distance-stratified SCC plots")
+print(f"{'='*60}")
+
+for suffix, xmax in [("", None), ("_zoom", 2000), ("_zoom500kb", 500)]:
+    fig, ax = plt.subplots(figsize=(12, 6))
+    for scale_name in SCALE_ORDER:
+        if scale_name not in scc_strat:
+            continue
+        ds = scc_strat[scale_name]
+        dists_kb = ds["distances"] / 1000.0
+        mask = dists_kb >= PLOT_SKIP * 10
+        if xmax is not None:
+            mask &= dists_kb <= xmax
+        ax.plot(dists_kb[mask], ds["mean_corr"][mask], color=COLORS[scale_name],
+                label=SCALE_CONFIGS[scale_name]["label"], linewidth=1.5)
+        ax.fill_between(dists_kb[mask],
+                        ds["mean_corr"][mask] - ds["sem_corr"][mask],
+                        ds["mean_corr"][mask] + ds["sem_corr"][mask],
+                        color=COLORS[scale_name], alpha=0.15)
+    ax.set_xlabel("Genomic Distance (kb)", fontsize=12)
+    ax.set_ylabel("Stratified Correlation (SCC, per-distance)", fontsize=12)
+    zoom_txt = "" if xmax is None else f" (Zoom < {xmax}kb)"
+    ax.set_title(f"Distance-Stratified SCC{zoom_txt} - {CELL_TYPE} Micro-C", fontsize=14)
+    ax.legend(fontsize=10)
+    ax.grid(True, alpha=0.3)
+    ax.set_xlim(0, xmax)
+    if xmax is None:
+        ax.set_ylim(0, 1.05)
+    plt.tight_layout()
+    pdf_path = os.path.join(RESULTS_DIR, f"multi_scale_distance_stratified_scc{suffix}_{CELL_TYPE}.pdf")
+    plt.savefig(pdf_path, format="pdf", bbox_inches="tight")
+    print(f"  Saved: {pdf_path}")
+    plt.close()
+
+# Save distance-stratified SCC data for R
+scc_strat_records = []
+for scale_name in SCALE_ORDER:
+    if scale_name not in scc_strat:
+        continue
+    ds = scc_strat[scale_name]
+    for i in range(len(ds["distances"])):
+        scc_strat_records.append({
+            "Scale": SCALE_CONFIGS[scale_name]["label"],
+            "GenomicDistance_Mb": ds["distances"][i] / 1e6,
+            "SCC": ds["mean_corr"][i],
+            "SCCLower": ds["mean_corr"][i] - ds["sem_corr"][i],
+            "SCCUpper": ds["mean_corr"][i] + ds["sem_corr"][i],
+            "N_points": ds["n_points"][i],
+        })
+df_scc_strat = pd.DataFrame(scc_strat_records)
+df_scc_strat.to_csv(os.path.join(RESULTS_DIR, f"multi_scale_distance_stratified_scc_data_{CELL_TYPE}.csv"), index=False)
+print(f"  Data saved: multi_scale_distance_stratified_scc_data_{CELL_TYPE}.csv")
 
 
 # =====================================================================
@@ -418,10 +567,26 @@ if ins_data:
     # Save insulation pearson raw data for R
     df_ins.to_csv(os.path.join(RESULTS_DIR, f"multi_scale_insulation_pearson_data_{CELL_TYPE}.csv"), index=False)
 
-# Distance-stratified insulation score Pearson
-# For each position along the insulation profile, compute Pearson between pred and target
-# across all intervals
-ins_strat = {}
+# Scale-stratified insulation score Pearson
+# ---------------------------------------------------------------------
+# Insulation score is a 1D positional track, not a function of distance from
+# the diagonal, so the natural "stratification" axis is the diamond-window
+# SIZE used to compute it: small windows capture fine/sub-TAD boundaries,
+# large windows capture coarse compartment-scale insulation. For each diamond
+# window we pool the insulation values of every locus across all intervals and
+# compute a single genome-wide Pearson between prediction and target.
+print(f"\n{'='*60}")
+print("6b. Scale-stratified insulation Pearson (vs diamond-window size)")
+print(f"{'='*60}")
+
+INSULATION_SCALES_KB = [30, 50, 100, 250, 500]
+
+def _insulation_pair(mat_log2_t, mat_log2_p, window_bins):
+    it = epifold.metrics.insulation_score_from_matrix(np.exp2(mat_log2_t), window=window_bins)
+    ip = epifold.metrics.insulation_score_from_matrix(np.exp2(mat_log2_p), window=window_bins)
+    return it, ip
+
+ins_scale_strat = {}
 
 for scale_name in SCALE_ORDER:
     if scale_name not in results:
@@ -429,147 +594,90 @@ for scale_name in SCALE_ORDER:
     targets = results[scale_name]["targets_all"]
     preds = results[scale_name]["preds_all"]
     n = len(targets)
-    n_bins = targets[0].shape[0]
+    res_kb = SCALE_CONFIGS[scale_name]["resolution"] // 1000
+    window_mb = SCALE_CONFIGS[scale_name]["window_size"] / 1e6
 
-    ins_tgts = []
-    ins_preds = []
-    for i in range(n):
-        tgt_exp = np.exp2(targets[i].squeeze())
-        pred_exp = np.exp2(preds[i].squeeze())
-        ins_tgts.append(epifold.metrics.insulation_score_from_matrix(tgt_exp, window=10))
-        ins_preds.append(epifold.metrics.insulation_score_from_matrix(pred_exp, window=10))
-    ins_tgts = np.array(ins_tgts)
-    ins_preds = np.array(ins_preds)
+    print(f"\n  {scale_name} ({n} intervals)...")
+    scale_kb_list, corr_list, low_list, high_list, n_list = [], [], [], [], []
 
-    pos_pearsons = []
-    pos_n = []  # sample size for CI computation
-    for j in range(n_bins):
-        col_tgt = ins_tgts[:, j]
-        col_pred = ins_preds[:, j]
-        mask = ~(np.isnan(col_tgt) | np.isnan(col_pred))
-        n_valid = mask.sum()
-        if n_valid >= 10:
-            corr = np.corrcoef(col_tgt[mask], col_pred[mask])[0, 1]
-            pos_pearsons.append(corr)
-            pos_n.append(n_valid)
-        else:
-            pos_pearsons.append(np.nan)
-            pos_n.append(0)
-    pos_pearsons = np.array(pos_pearsons)
-    pos_n = np.array(pos_n)
-    genomic_pos = np.arange(n_bins) * SCALE_CONFIGS[scale_name]["resolution"] / 1e6
+    for w_kb in INSULATION_SCALES_KB:
+        w_bins = max(int(round(w_kb / res_kb)), 1)
+        # A w_kb diamond needs ~2*w_kb of context; skip scales too large for the window.
+        if 2 * w_bins >= targets[0].shape[0]:
+            continue
+        pairs = Parallel(n_jobs=N_JOBS)(
+            delayed(_insulation_pair)(targets[i].squeeze(), preds[i].squeeze(), w_bins)
+            for i in range(n)
+        )
+        it = np.concatenate([p[0] for p in pairs])
+        ip = np.concatenate([p[1] for p in pairs])
+        mask = np.isfinite(it) & np.isfinite(ip)
+        m = int(mask.sum())
+        if m < 10 or it[mask].std() == 0 or ip[mask].std() == 0:
+            continue
+        r, _ = pearsonr(it[mask], ip[mask])
+        z = np.arctanh(np.clip(r, -0.9999, 0.9999))
+        se_z = 1.0 / np.sqrt(max(m - 3, 1))
+        scale_kb_list.append(w_kb)
+        corr_list.append(r)
+        low_list.append(np.tanh(z - 1.96 * se_z))
+        high_list.append(np.tanh(z + 1.96 * se_z))
+        n_list.append(m)
+        print(f"    window={w_kb:>4}kb ({w_bins} bins): Pearson={r:.4f}  (n={m})")
 
-    # Fisher's z 95% confidence interval
-    with np.errstate(invalid="ignore"):
-        z = np.arctanh(np.clip(pos_pearsons, -0.9999, 0.9999))
-        se_z = 1.0 / np.sqrt(np.maximum(pos_n - 3, 1))
-        pos_pearsons_low = np.tanh(z - 1.96 * se_z)
-        pos_pearsons_high = np.tanh(z + 1.96 * se_z)
-        pos_pearsons_low[~np.isfinite(pos_pearsons_low)] = np.nan
-        pos_pearsons_high[~np.isfinite(pos_pearsons_high)] = np.nan
-
-    ins_strat[scale_name] = {
-        "genomic_pos": genomic_pos,
-        "pos_pearsons": pos_pearsons,
-        "pos_pearsons_low": pos_pearsons_low,
-        "pos_pearsons_high": pos_pearsons_high,
+    ins_scale_strat[scale_name] = {
+        "scale_kb": np.array(scale_kb_list),
+        "pearson": np.array(corr_list),
+        "pearson_low": np.array(low_list),
+        "pearson_high": np.array(high_list),
+        "n_points": np.array(n_list),
     }
 
-# Apply rolling-mean smoothing (edge-padded to avoid boundary artifacts)
-def _smooth_ins_series(arr, valid):
-    if not valid.any():
-        return arr
-    first, last = np.where(valid)[0][[0, -1]]
-    interior = arr[first:last+1]
-    half = 5
-    padded = np.concatenate([
-        np.full(half, interior[0]),
-        interior,
-        np.full(half, interior[-1]),
-    ])
-    kernel = np.ones(10) / 10
-    smoothed_interior = np.convolve(padded, kernel, mode="valid")[:len(interior)]
-    out = arr.copy()
-    out[first:last+1] = smoothed_interior
-    return out
-
-for scale_name in ins_strat:
-    arr = ins_strat[scale_name]["pos_pearsons"].copy()
-    valid = ~np.isnan(arr)
-    ins_strat[scale_name]["pos_pearsons_smooth"] = _smooth_ins_series(arr, valid)
-    ins_strat[scale_name]["pos_pearsons_low_smooth"] = _smooth_ins_series(ins_strat[scale_name]["pos_pearsons_low"].copy(), valid)
-    ins_strat[scale_name]["pos_pearsons_high_smooth"] = _smooth_ins_series(ins_strat[scale_name]["pos_pearsons_high"].copy(), valid)
-
-# Full plot
-fig, ax = plt.subplots(figsize=(12, 6))
+# Plot: Pearson vs insulation diamond-window size, one line per genomic scale
+fig, ax = plt.subplots(figsize=(10, 6))
 for scale_name in SCALE_ORDER:
-    if scale_name not in ins_strat:
+    if scale_name not in ins_scale_strat:
         continue
-    d = ins_strat[scale_name]
-    ax.plot(d["genomic_pos"], d["pos_pearsons_smooth"],
+    d = ins_scale_strat[scale_name]
+    if len(d["scale_kb"]) == 0:
+        continue
+    ax.plot(d["scale_kb"], d["pearson"], marker="o",
             color=COLORS[scale_name], label=SCALE_CONFIGS[scale_name]["label"], linewidth=1.5)
-    ax.fill_between(d["genomic_pos"],
-                    d["pos_pearsons_low_smooth"], d["pos_pearsons_high_smooth"],
-                    color=COLORS[scale_name], alpha=0.12)
-
-ax.set_xlabel("Genomic Position (Mb)", fontsize=12)
-ax.set_ylabel("Insulation Score Pearson", fontsize=12)
-ax.set_title(f"Distance-Stratified Insulation Score Pearson ({CELL_TYPE} Micro-C)", fontsize=14)
+    ax.fill_between(d["scale_kb"], d["pearson_low"], d["pearson_high"],
+                    color=COLORS[scale_name], alpha=0.15)
+ax.set_xscale("log")
+ax.set_xticks(INSULATION_SCALES_KB)
+ax.get_xaxis().set_major_formatter(matplotlib.ticker.ScalarFormatter())
+ax.set_xlabel("Insulation diamond-window size (kb)", fontsize=12)
+ax.set_ylabel("Insulation Score Pearson (genome-wide)", fontsize=12)
+ax.set_title(f"Scale-Stratified Insulation Score Pearson ({CELL_TYPE} Micro-C)", fontsize=14)
 ax.legend(fontsize=10)
-ax.grid(True, alpha=0.3)
+ax.grid(True, alpha=0.3, which="both")
 ax.set_ylim(0, 1.05)
 plt.tight_layout()
-pdf_path = os.path.join(RESULTS_DIR, f"multi_scale_insulation_stratified_pearson_{CELL_TYPE}.pdf")
+pdf_path = os.path.join(RESULTS_DIR, f"multi_scale_insulation_scale_stratified_pearson_{CELL_TYPE}.pdf")
 plt.savefig(pdf_path, format="pdf", bbox_inches="tight")
-print(f"  Saved: {pdf_path}")
+print(f"\n  Saved: {pdf_path}")
 plt.close()
 
-# Zoomed version (same data, x-axis limited to 2Mb)
-fig, ax = plt.subplots(figsize=(12, 6))
+# Save scale-stratified insulation pearson data for R
+ins_scale_records = []
 for scale_name in SCALE_ORDER:
-    if scale_name not in ins_strat:
+    if scale_name not in ins_scale_strat:
         continue
-    d = ins_strat[scale_name]
-    pos = d["genomic_pos"]
-    pear = d["pos_pearsons_smooth"]
-    low = d["pos_pearsons_low_smooth"]
-    high = d["pos_pearsons_high_smooth"]
-    mask = pos <= 2.0
-    ax.plot(pos[mask], pear[mask],
-            color=COLORS[scale_name], label=SCALE_CONFIGS[scale_name]["label"], linewidth=1.5)
-    ax.fill_between(pos[mask], low[mask], high[mask],
-                    color=COLORS[scale_name], alpha=0.12)
-
-ax.set_xlabel("Genomic Position (Mb)", fontsize=12)
-ax.set_ylabel("Insulation Score Pearson", fontsize=12)
-ax.set_title(f"Distance-Stratified Insulation Score Pearson (Zoom < 2Mb) - {CELL_TYPE} Micro-C", fontsize=14)
-ax.legend(fontsize=10)
-ax.grid(True, alpha=0.3)
-ax.set_xlim(0, 2.0)
-ax.set_ylim(0, 1.05)
-plt.tight_layout()
-pdf_path = os.path.join(RESULTS_DIR, f"multi_scale_insulation_stratified_pearson_zoom_{CELL_TYPE}.pdf")
-plt.savefig(pdf_path, format="pdf", bbox_inches="tight")
-print(f"  Saved: {pdf_path}")
-plt.close()
-
-# Save insulation stratified pearson data for R
-ins_strat_records = []
-for scale_name in SCALE_ORDER:
-    if scale_name not in ins_strat:
-        continue
-    d = ins_strat[scale_name]
-    for i in range(len(d["genomic_pos"])):
-        ins_strat_records.append({
+    d = ins_scale_strat[scale_name]
+    for i in range(len(d["scale_kb"])):
+        ins_scale_records.append({
             "Scale": SCALE_CONFIGS[scale_name]["label"],
-            "GenomicPosition_Mb": d["genomic_pos"][i],
-            "Pearson": d["pos_pearsons_smooth"][i],
-            "PearsonLower": d["pos_pearsons_low_smooth"][i],
-            "PearsonUpper": d["pos_pearsons_high_smooth"][i],
+            "InsulationWindow_kb": d["scale_kb"][i],
+            "Pearson": d["pearson"][i],
+            "PearsonLower": d["pearson_low"][i],
+            "PearsonUpper": d["pearson_high"][i],
+            "N_points": d["n_points"][i],
         })
-df_ins_strat = pd.DataFrame(ins_strat_records)
-df_ins_strat.to_csv(os.path.join(RESULTS_DIR, f"multi_scale_insulation_stratified_pearson_data_{CELL_TYPE}.csv"), index=False)
-print(f"  Data saved: multi_scale_insulation_stratified_pearson_data_{CELL_TYPE}.csv")
+df_ins_scale = pd.DataFrame(ins_scale_records)
+df_ins_scale.to_csv(os.path.join(RESULTS_DIR, f"multi_scale_insulation_scale_stratified_pearson_data_{CELL_TYPE}.csv"), index=False)
+print(f"  Data saved: multi_scale_insulation_scale_stratified_pearson_data_{CELL_TYPE}.csv")
 
 
 # =====================================================================
