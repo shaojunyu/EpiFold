@@ -94,7 +94,7 @@ def main():
             pred = model.predict_on_dataset(ds, batch_size=1, num_workers=0, devices=[0])[0].mean(axis=0)
             tgt = ds[0][1].numpy().mean(axis=0)
 
-            scc = calculate_scc(np.exp2(tgt), np.exp2(pred), h=20, max_distance=200)
+            scc = calculate_scc(np.exp2(tgt), np.exp2(pred), h=3, max_distance=200)
 
             # Insulation on linear-scale contact matrices (matrices are stored as log2).
             ins_raw = insulation_score_from_matrix(np.exp2(tgt), window=INSULATION_WINDOW)

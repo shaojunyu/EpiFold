@@ -42,7 +42,10 @@ SCALE_CONFIGS = {
     "10M": {"window_size": 10000000, "resolution": 10000, "label": "10Mb (10kb)"},
 }
 
-SCC_H = 20
+# HiCRep smoothing radius. At 10kb, h=3 (~±30kb) keeps the score sensitive to
+# fine structure; large h (e.g. 20, ±200kb) lets the distance-decay envelope
+# dominate. Matched to the multi-modal module's 10kb setting for consistency.
+SCC_H = 3
 SCC_MAX_DIST = 200
 N_JOBS = 8
 
