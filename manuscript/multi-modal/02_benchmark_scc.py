@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.join(PROJ_DIR, "src"))
 from epifold.metrics.hicrep import sccByDiag
 
 PRED_DIR = os.path.join(SCRIPT_DIR, "results", "predictions")
-OUT_DIR = os.path.join(SCRIPT_DIR, "results", "01_performance_benchmark")
+OUT_DIR = os.path.join(SCRIPT_DIR, "results", "02_benchmark")
 os.makedirs(OUT_DIR, exist_ok=True)
 
 MARKS = ["H3K27ac", "H3K27me3", "CTCF", "RNAP2", "H3K4me1"]

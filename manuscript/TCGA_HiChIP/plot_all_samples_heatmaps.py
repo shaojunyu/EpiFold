@@ -20,6 +20,8 @@ os.makedirs(OUT_DIR, exist_ok=True)
 SAMPLES = ["BRCA-8D1E6006", "BRCA-94AF19F0", "BRCA-C147AAD5", "BRCA-C9C8D426", "BRCA-DD69EDE9"]
 REGIONS = [
     ("chr17:39.8M-43.8M", "chr17", 39816821, 43816821),
+    ("chr17:39.6M-43.6M", "chr17", 39600000, 43600000),
+    ("chr17:39M-43M", "chr17", 39000000, 43000000),
     ("chr8:35.6M-39.6M",  "chr8",  35590462, 39590462),
 ]
 
@@ -34,8 +36,9 @@ for region_name, chrom, w_start, w_end in REGIONS:
     print(f"{'='*70}")
 
     n_samples = len(SAMPLES)
-    fig = plt.figure(figsize=(4 * n_samples, 14), dpi=100)
-    gs = fig.add_gridspec(4, n_samples, height_ratios=[4, 4, 4, 1], hspace=0.3, wspace=0.2)
+    fig = plt.figure(figsize=(4 * n_samples + 0.5, 14), dpi=100)
+    gs = fig.add_gridspec(4, n_samples + 1, height_ratios=[4, 4, 4, 1], hspace=0.3, wspace=0.2,
+                          width_ratios=[1] * n_samples + [0.05])
     axes = np.empty((4, n_samples), dtype=object)
     for r in range(4):
         for c in range(n_samples):
@@ -157,7 +160,8 @@ for region_name, chrom, w_start, w_end in REGIONS:
         ax_tr.tick_params(labelsize=6)
 
     if last_im is not None:
-        cbar = fig.colorbar(last_im, ax=axes[:, -1].tolist(), fraction=0.02, pad=0.04)
+        cbar_ax = fig.add_subplot(gs[:, -1])
+        cbar = fig.colorbar(last_im, cax=cbar_ax)
         cbar.set_label("log2(contact+1)", fontsize=8)
 
     # Save downsampled CNV track values to CSV

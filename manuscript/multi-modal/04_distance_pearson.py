@@ -20,7 +20,7 @@ from scipy.stats import pearsonr
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PRED_DIR = os.path.join(SCRIPT_DIR, "results", "predictions")
-OUT_DIR = os.path.join(SCRIPT_DIR, "results", "03_distance_stratified_pearson")
+OUT_DIR = os.path.join(SCRIPT_DIR, "results", "04_distance_pearson")
 os.makedirs(OUT_DIR, exist_ok=True)
 
 MARKS = ["H3K27ac", "H3K27me3", "CTCF", "RNAP2", "H3K4me1"]

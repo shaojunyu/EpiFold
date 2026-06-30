@@ -39,7 +39,7 @@ from epifold.metrics import calculate_scc
 warnings.filterwarnings("ignore")
 
 TMP_BASE = os.path.join(PROJ_DIR, "tmp", "multi-modal")
-OUT_DIR = os.path.join(SCRIPT_DIR, "results", "02_example_heatmap")
+OUT_DIR = os.path.join(SCRIPT_DIR, "results", "03_example_heatmap")
 os.makedirs(OUT_DIR, exist_ok=True)
 
 MARKS = ["H3K27ac", "H3K27me3", "CTCF", "RNAP2", "H3K4me1"]

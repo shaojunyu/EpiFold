@@ -18,8 +18,9 @@ OUT_DIR  = f"{EPIFOLD}/manuscript/TCGA_HiChIP/results/heatmaps_4M"
 os.makedirs(OUT_DIR, exist_ok=True)
 
 REGIONS = [
-    ("BRCA-94AF19F0", "chr17", 39301089, 44332554),
+    ("BRCA-94AF19F0", "chr17", 39601089, 44632554),
     ("BRCA-C9C8D426", "chr8",  37070769, 38110156),
+    ("BRCA-DD69EDE9", "chr17", 39601089, 44632554),
 ]
 
 WINDOW = 4_000_000
