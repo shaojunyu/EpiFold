@@ -17,3 +17,11 @@ manuscript/HiChIP/multi_scale_models/data/
 manuscript/TCGA_HiChIP/intervals
 manuscript/multi-modal/exploratory/
 manuscript/multi-modal/APA
+manuscript/inter-chrom/intervals/
+manuscript/inter-chrom/intervals_region/
+manuscript/inter-chrom/pred_v3_loss_2/
+manuscript/inter-chrom/intervals_region_autosomes/
+manuscript/inter-chrom/intervals_subset/
+manuscript/inter-chrom/intervals_subset_chr1_2_7_12/
+manuscript/inter-chrom/intervals_subset_chr1_2_3_6_7_10_12/
+manuscript/inter-chrom/inter_loops.csv

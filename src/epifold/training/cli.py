@@ -222,6 +222,47 @@ def build_parser() -> argparse.ArgumentParser:
         default=0.0,
         help="Weight for the auxiliary Pearson correlation loss. Set to 0 to disable.",
     )
+    train.add_argument(
+        "--hotspot_loss_weight",
+        type=float,
+        default=0.0,
+        help=(
+            "Weight for the auxiliary SmoothL1 hotspot loss. The supervised "
+            "pixels are selected by --hotspot_mode. "
+            "Set to 0 to disable."
+        ),
+    )
+    train.add_argument(
+        "--hotspot_quantile",
+        type=float,
+        default=0.95,
+        help="Per-sample target quantile defining hotspot pixels.",
+    )
+    train.add_argument(
+        "--hotspot_min_target",
+        type=float,
+        default=None,
+        help=(
+            "Optional absolute hotspot threshold in normalized target space. "
+            "For log2(count+1), raw count 10 corresponds to 3.4594."
+        ),
+    )
+    train.add_argument(
+        "--hotspot_mode",
+        choices=("quantile", "patch"),
+        default="quantile",
+        help=(
+            "Hotspot detector used by the auxiliary loss. 'quantile' preserves "
+            "the original per-pixel behavior; 'patch' detects compact enriched "
+            "2D patches relative to donut and stripe backgrounds."
+        ),
+    )
+    train.add_argument("--hotspot_patch_size", type=int, default=5)
+    train.add_argument("--hotspot_background_size", type=int, default=11)
+    train.add_argument("--hotspot_min_pixels", type=int, default=3)
+    train.add_argument("--hotspot_min_span", type=int, default=2)
+    train.add_argument("--hotspot_donut_enrichment", type=float, default=0.5)
+    train.add_argument("--hotspot_stripe_enrichment", type=float, default=0.25)
     train.add_argument("--max_epochs", type=int, default=200)
     train.add_argument(
         "--patience", type=int, default=15, help="Early-stopping patience (epochs)."
@@ -248,7 +289,44 @@ def build_parser() -> argparse.ArgumentParser:
         help="Precision mode for training (e.g. '32-true', 'bf16-mixed', '16-mixed', etc.).",
     )
     train.add_argument(
+        "--compile",
+        dest="compile_model",
+        action="store_true",
+        default=False,
+        help="Compile the model forward pass with torch.compile.",
+    )
+    train.add_argument(
         "--seed", type=int, default=42, help="Random seed for reproducibility."
+    )
+
+    # ---- inter-chromosomal mode ----
+    inter = p.add_argument_group("Inter-chromosomal mode")
+    inter.add_argument(
+        "--inter_mode",
+        action="store_true",
+        default=False,
+        help="Enable inter-chromosomal prediction mode.",
+    )
+    inter.add_argument(
+        "--inter_intervals_file",
+        type=str,
+        default=None,
+        help="CSV with columns chrom1,start1,end1,chrom2,start2,end2. "
+        "If omitted, random sampling mode is used for inter-chromosomal.",
+    )
+    inter.add_argument(
+        "--inter_intervals_dir",
+        type=str,
+        default=None,
+        help="Directory containing train.csv, val.csv, test.csv from "
+        "preprocess_inter.py. Overrides --inter_intervals_file.",
+    )
+    inter.add_argument(
+        "--inter_random_samples_per_epoch",
+        type=int,
+        default=None,
+        help="Epoch size for inter-chromosomal random-mode training "
+        "(required when --inter_intervals_file is omitted and --inter_mode is set).",
     )
 
     # ---- output ----

@@ -28,6 +28,12 @@ HG38_CHROM_SIZES = {
     "chrY": 57227415,
 }
 
+# Chromosome index table for inter-chrom model embeddings.
+# Derived deterministically from HG38_CHROM_SIZES key order.
+HG38_CHROM_LIST = list(HG38_CHROM_SIZES.keys())  # ['chr1', ..., 'chrY']
+CHROM_TO_IDX = {c: i for i, c in enumerate(HG38_CHROM_LIST)}
+N_HG38_CHROM = len(HG38_CHROM_LIST)  # 24
+
 
 def five_fold_config(fold: str, genome: str = "hg38") -> dict:
     """

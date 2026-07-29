@@ -4,6 +4,7 @@ import grelu.lightning.metrics
 import pytorch_lightning as pl
 import torch
 import numpy
+from datetime import timedelta
 from .model.models import EpiFoldModel
 from torchmetrics.functional.regression import pearson_corrcoef
 from torch.utils.data import DataLoader
@@ -69,9 +70,137 @@ class EpiFoldLightning(pl.LightningModule):
     def forward(self, x):
         return self.model(x)
 
+    def _patch_hotspot_mask(self, target):
+        """Detect compact enriched 2D target patches for hotspot supervision.
+
+        Detection is deliberately performed on a detached float32 target. A
+        candidate patch must contain several strong pixels spanning both axes,
+        and its mean must exceed donut, horizontal, and vertical backgrounds.
+        Non-maximum suppression keeps one center per background-sized region.
+        """
+        import torch.nn.functional as F
+
+        target = target.detach().float()
+        if target.ndim != 4:
+            raise ValueError(
+                "patch hotspot mode requires targets shaped (batch, task, height, width); "
+                f"got {tuple(target.shape)}"
+            )
+        patch_size = int(self.train_params.get("hotspot_patch_size", 5))
+        background_size = int(
+            self.train_params.get("hotspot_background_size", 11)
+        )
+        if patch_size < 3 or patch_size % 2 == 0:
+            raise ValueError("hotspot_patch_size must be an odd integer >= 3")
+        if background_size <= patch_size or background_size % 2 == 0:
+            raise ValueError(
+                "hotspot_background_size must be odd and larger than hotspot_patch_size"
+            )
+        min_target = self.train_params.get("hotspot_min_target")
+        if min_target is None:
+            raise ValueError(
+                "--hotspot_min_target is required with --hotspot_mode patch"
+            )
+
+        batch, tasks, height, width = target.shape
+        if height < background_size or width < background_size:
+            return torch.zeros_like(target, dtype=torch.bool), target.new_zeros(())
+        flat = target.reshape(batch * tasks, 1, height, width)
+        unfolded = F.unfold(flat, kernel_size=background_size)
+        valid_h = height - background_size + 1
+        valid_w = width - background_size + 1
+        patches = unfolded.reshape(
+            batch * tasks, background_size, background_size, -1
+        )
+        offset = (background_size - patch_size) // 2
+        stop = offset + patch_size
+        center = patches[:, offset:stop, offset:stop, :]
+        center_mean = center.mean(dim=(1, 2))
+
+        spatial = torch.ones(
+            (background_size, background_size),
+            dtype=torch.bool,
+            device=target.device,
+        )
+        spatial[offset:stop, offset:stop] = False
+        donut_background = patches[:, spatial, :].median(dim=1).values
+
+        horizontal_mask = torch.zeros_like(spatial)
+        horizontal_mask[offset:stop, :] = True
+        horizontal_mask[offset:stop, offset:stop] = False
+        vertical_mask = torch.zeros_like(spatial)
+        vertical_mask[:, offset:stop] = True
+        vertical_mask[offset:stop, offset:stop] = False
+        horizontal_background = patches[:, horizontal_mask, :].median(dim=1).values
+        vertical_background = patches[:, vertical_mask, :].median(dim=1).values
+
+        strong = center >= float(min_target)
+        strong_count = strong.sum(dim=(1, 2))
+        strong_rows = strong.any(dim=2).sum(dim=1)
+        strong_cols = strong.any(dim=1).sum(dim=1)
+        center3_offset = (patch_size - 3) // 2
+        center3 = center[
+            :,
+            center3_offset : center3_offset + 3,
+            center3_offset : center3_offset + 3,
+            :,
+        ]
+        center_peak = center3.amax(dim=(1, 2))
+
+        donut_enrichment = center_mean - donut_background
+        horizontal_enrichment = center_mean - horizontal_background
+        vertical_enrichment = center_mean - vertical_background
+        min_pixels = int(self.train_params.get("hotspot_min_pixels", 3))
+        min_span = int(self.train_params.get("hotspot_min_span", 2))
+        candidate = (
+            (center_peak >= float(min_target))
+            & (strong_count >= min_pixels)
+            & (strong_rows >= min_span)
+            & (strong_cols >= min_span)
+            & (
+                donut_enrichment
+                >= float(self.train_params.get("hotspot_donut_enrichment", 0.5))
+            )
+            & (
+                horizontal_enrichment
+                >= float(self.train_params.get("hotspot_stripe_enrichment", 0.25))
+            )
+            & (
+                vertical_enrichment
+                >= float(self.train_params.get("hotspot_stripe_enrichment", 0.25))
+            )
+        )
+
+        score = torch.where(
+            candidate,
+            donut_enrichment,
+            torch.full_like(donut_enrichment, -torch.inf),
+        ).reshape(batch * tasks, 1, valid_h, valid_w)
+        local_max = F.max_pool2d(
+            score,
+            kernel_size=background_size,
+            stride=1,
+            padding=background_size // 2,
+        )
+        centers_valid = candidate.reshape_as(score) & (score == local_max)
+        centers = F.pad(
+            centers_valid,
+            (
+                background_size // 2,
+                background_size // 2,
+                background_size // 2,
+                background_size // 2,
+            ),
+        )
+        patch_mask = F.max_pool2d(
+            centers.float(), kernel_size=patch_size, stride=1, padding=patch_size // 2
+        ).bool()
+        return patch_mask.reshape(batch, tasks, height, width), centers_valid.sum()
+
     def _compute_loss(self, y_hat, y, prefix):
         # 1. MSE Loss
         mse_loss = self.loss(y_hat, y)
+        total_loss = mse_loss
 
         pearson_weight = self.train_params.get("pearson_loss_weight", 0.0)
         if pearson_weight > 0:
@@ -84,10 +213,8 @@ class EpiFoldLightning(pl.LightningModule):
 
             # Loss = 1 - pearson to encourage high correlation
             pearson_loss = 1.0 - pearson
-            if torch.isnan(pearson_loss):
-                total_loss = mse_loss
-            else:
-                total_loss = mse_loss + pearson_weight * pearson_loss
+            if not torch.isnan(pearson_loss):
+                total_loss = total_loss + pearson_weight * pearson_loss
                 self.log(
                     f"{prefix}_pearson_loss",
                     pearson_loss,
@@ -97,8 +224,79 @@ class EpiFoldLightning(pl.LightningModule):
                     logger=True,
                     sync_dist=True,
                 )
-        else:
-            total_loss = mse_loss
+        hotspot_weight = self.train_params.get("hotspot_loss_weight", 0.0)
+        if hotspot_weight > 0:
+            target_flat = y.detach().float().flatten(start_dim=2)
+            pred_flat = y_hat.float().flatten(start_dim=2)
+            hotspot_mode = self.train_params.get("hotspot_mode", "quantile")
+            if hotspot_mode == "patch":
+                hotspot_mask_2d, hotspot_centers = self._patch_hotspot_mask(y)
+                hotspot_mask = hotspot_mask_2d.flatten(start_dim=2)
+            elif hotspot_mode == "quantile":
+                hotspot_quantile = self.train_params.get("hotspot_quantile", 0.95)
+                if not 0.0 < hotspot_quantile < 1.0:
+                    raise ValueError(
+                        "hotspot_quantile must be between 0 and 1; "
+                        f"got {hotspot_quantile}"
+                    )
+                threshold = torch.quantile(
+                    target_flat,
+                    hotspot_quantile,
+                    dim=2,
+                    keepdim=True,
+                )
+                hotspot_min_target = self.train_params.get("hotspot_min_target")
+                if hotspot_min_target is not None:
+                    threshold = torch.clamp(
+                        threshold,
+                        min=float(hotspot_min_target),
+                    )
+                hotspot_mask = target_flat >= threshold
+                hotspot_centers = hotspot_mask.sum()
+            else:
+                raise ValueError(f"Unknown hotspot_mode: {hotspot_mode}")
+            # A low-signal block may contain no pixels above the absolute
+            # floor. Use an explicit masked reduction so its hotspot loss is
+            # differentiable zero instead of NaN from a mean over an empty
+            # tensor.
+            hotspot_elementwise = torch.nn.functional.smooth_l1_loss(
+                pred_flat,
+                target_flat,
+                reduction="none",
+            )
+            hotspot_mask_float = hotspot_mask.to(hotspot_elementwise.dtype)
+            hotspot_count = hotspot_mask_float.sum()
+            hotspot_loss = (
+                hotspot_elementwise * hotspot_mask_float
+            ).sum() / hotspot_count.clamp_min(1.0)
+            total_loss = total_loss + hotspot_weight * hotspot_loss
+            self.log(
+                f"{prefix}_hotspot_loss",
+                hotspot_loss,
+                on_step=(prefix == "train"),
+                on_epoch=True,
+                prog_bar=False,
+                logger=True,
+                sync_dist=True,
+            )
+            self.log(
+                f"{prefix}_hotspot_fraction",
+                hotspot_mask_float.mean(),
+                on_step=(prefix == "train"),
+                on_epoch=True,
+                prog_bar=False,
+                logger=True,
+                sync_dist=True,
+            )
+            self.log(
+                f"{prefix}_hotspot_centers",
+                hotspot_centers.float(),
+                on_step=(prefix == "train"),
+                on_epoch=True,
+                prog_bar=False,
+                logger=True,
+                sync_dist=True,
+            )
 
         self.log(
             f"{prefix}_mse_loss",
@@ -208,6 +406,14 @@ class EpiFoldLightning(pl.LightningModule):
         # Set float32 matmul precision to medium for faster training
         torch.set_float32_matmul_precision("medium")
 
+        # Compile only the forward callable so the module hierarchy and
+        # checkpoint state-dict keys remain unchanged.
+        if self.train_params.get("compile_model", False):
+            logging.getLogger(__name__).info(
+                "Compiling model forward with torch.compile"
+            )
+            self.forward = torch.compile(self.forward)
+
         # Checkpointing
         if self.train_params["checkpoint"] is True:
             checkpoint_callback = ModelCheckpoint(
@@ -248,6 +454,16 @@ class EpiFoldLightning(pl.LightningModule):
         )
 
         # Trainer
+        # All parameters in the selected model participate in its forward
+        # pass, so avoid an unnecessary autograd-graph traversal each step.
+        n_devices = self.train_params["devices"]
+        if isinstance(n_devices, (list, tuple)) and len(n_devices) > 1:
+            strategy = pl.strategies.DDPStrategy(
+                find_unused_parameters=False,
+                timeout=timedelta(seconds=3600),  # tolerate slow IO seeks on mcool
+            )
+        else:
+            strategy = "auto"
 
         trainer = pl.Trainer(
             devices=self.train_params["devices"],
@@ -259,6 +475,7 @@ class EpiFoldLightning(pl.LightningModule):
             accumulate_grad_batches=self.train_params["accumulate_grad_batches"]
             if "accumulate_grad_batches" in self.train_params
             else 1,
+            strategy=strategy,
             enable_model_summary=False,
         )
         if self.train_params.get("train_sampler_size", None) is not None:
@@ -275,6 +492,7 @@ class EpiFoldLightning(pl.LightningModule):
                 sampler=sampler,
                 # prefetch_factor=1,
                 persistent_workers=True,
+                drop_last=True,
             )
         else:
             train_loader = DataLoader(
@@ -285,6 +503,7 @@ class EpiFoldLightning(pl.LightningModule):
                 num_workers=self.train_params["num_workers"],
                 # prefetch_factor=1,
                 persistent_workers=True,
+                drop_last=True,
             )
         val_loader = DataLoader(
             val_dataset,
@@ -386,3 +605,118 @@ class EpiFoldLightning(pl.LightningModule):
                 "interval": "epoch",
             },
         }
+
+
+class EpiFoldInterLightning(EpiFoldLightning):
+    """Lightning module for inter-chromosomal EpiFold training.
+
+    Wraps :class:`EpiFoldModel` with ``inter_mode=True`` and expects
+    ``(x1, x2, y, chr1_idx, chr2_idx)`` batches from
+    :class:`InterChromDataset` (5-tuple) for chromosome-identity-aware
+    training, or ``(x1, x2, y)`` (3-tuple) for backward compatibility
+    when no chr-identity embeddings are configured.
+    """
+
+    def __init__(
+        self,
+        data_params: dict = {},
+        model_params: dict = {},
+        train_params: dict = {
+            "lr": 1e-3,
+            "optimizer": "adamw",
+            "batch_size": 2,
+            "num_workers": 8,
+            "devices": [0],
+            "max_epochs": 20,
+            "checkpoint": True,
+            "train_sampler_size": None,
+        },
+        scheduler_params: dict = {
+            "scheduler": "cosine",
+            "T_max": 10,
+            "eta_min": 1e-6,
+        },
+    ):
+        # Force inter_mode in model_params
+        model_params = dict(model_params)
+        model_params["inter_mode"] = True
+        super().__init__(
+            data_params=data_params,
+            model_params=model_params,
+            train_params=train_params,
+            scheduler_params=scheduler_params,
+        )
+
+    def forward(self, x1, x2, chr1_idx=None, chr2_idx=None):
+        return self.model.forward_inter(x1, x2, chr1_idx, chr2_idx)
+
+    def training_step(self, batch, batch_idx):
+        if len(batch) == 5:
+            x1, x2, y, chr1_idx, chr2_idx = batch
+            y_hat = self.forward(x1, x2, chr1_idx, chr2_idx)
+        else:
+            x1, x2, y = batch
+            y_hat = self.forward(x1, x2)
+        loss = self._compute_loss(y_hat, y, prefix="train")
+
+        self.log(
+            "train_loss",
+            loss,
+            on_step=True,
+            on_epoch=True,
+            prog_bar=True,
+            logger=True,
+            sync_dist=True,
+        )
+
+        self.train_pearson.update(y.flatten(start_dim=2), y_hat.flatten(start_dim=2))
+        self.log(
+            "train_pearson",
+            self.train_pearson,
+            on_epoch=True,
+            on_step=True,
+            logger=True,
+            prog_bar=True,
+            sync_dist=True,
+        )
+        return loss
+
+    def validation_step(self, batch, batch_idx):
+        if len(batch) == 5:
+            x1, x2, y, chr1_idx, chr2_idx = batch
+            y_hat = self.forward(x1, x2, chr1_idx, chr2_idx)
+        else:
+            x1, x2, y = batch
+            y_hat = self.forward(x1, x2)
+        loss = self._compute_loss(y_hat, y, prefix="val")
+
+        self.log(
+            "val_loss",
+            loss,
+            on_step=False,
+            on_epoch=True,
+            prog_bar=True,
+            logger=True,
+            sync_dist=True,
+        )
+
+        self.val_pearson.update(y.flatten(start_dim=2), y_hat.flatten(start_dim=2))
+        self.log(
+            "val_pearson",
+            self.val_pearson,
+            on_epoch=True,
+            on_step=False,
+            prog_bar=True,
+        )
+        return loss
+
+    def predict_step(self, batch, batch_idx, dataloader_idx=0):
+        if isinstance(batch, (list, tuple)):
+            if len(batch) == 4:
+                x1, x2, chr1_idx, chr2_idx = batch
+                return self.forward(x1, x2, chr1_idx, chr2_idx)
+            if len(batch) == 2:
+                x1, x2 = batch
+                return self.forward(x1, x2)
+        # Fallback: single tensor (shouldn't happen in inter mode)
+        return self.forward(batch[0], batch[1])

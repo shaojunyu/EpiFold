@@ -25,17 +25,18 @@ import torch
 import yaml
 
 import epifold.lighting
-from epifold.data.dataset import ChromatinInteractionDataset
+from epifold.data.dataset import ChromatinInteractionDataset, InterChromDataset
 from epifold.data.sources import (
     BigWigFeatureSource,
     CNVFeatureSource,
     CoolFeatureSource,
     GenomicFeatureSource,
+    InterCoolFeatureSource,
     OrcaAuxFeatureSource,
     SequenceFeatureSource,
 )
 from epifold.training.cli import parse_args
-from epifold.utils import five_fold_config
+from epifold.utils import HG38_CHROM_SIZES, five_fold_config
 from pytorch_lightning.utilities.model_summary.model_summary import summarize
 
 logger = logging.getLogger(__name__)
@@ -391,6 +392,17 @@ def build_model(
         gradient_clip_val=args.gradient_clip_val,
         accumulate_grad_batches=args.accumulate_grad_batches,
         pearson_loss_weight=args.pearson_loss_weight,
+        hotspot_loss_weight=args.hotspot_loss_weight,
+        hotspot_quantile=args.hotspot_quantile,
+        hotspot_min_target=args.hotspot_min_target,
+        hotspot_mode=args.hotspot_mode,
+        hotspot_patch_size=args.hotspot_patch_size,
+        hotspot_background_size=args.hotspot_background_size,
+        hotspot_min_pixels=args.hotspot_min_pixels,
+        hotspot_min_span=args.hotspot_min_span,
+        hotspot_donut_enrichment=args.hotspot_donut_enrichment,
+        hotspot_stripe_enrichment=args.hotspot_stripe_enrichment,
+        compile_model=args.compile_model,
         max_epochs=args.max_epochs,
         output_dir=args.output_dir,
         checkpoint=True,
@@ -530,6 +542,397 @@ def _setup_logging(output_dir: str, local_rank: int, verbose: bool) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Inter-chromosomal training
+# ---------------------------------------------------------------------------
+
+
+def build_inter_target_source(args: Namespace) -> InterCoolFeatureSource:
+    """Create the inter-chromosomal 2-D target source from CLI args."""
+    return InterCoolFeatureSource(
+        file_paths=args.cool_files,
+        resolution=args.resolution,
+        crop_size=args.target_crop_size,
+        min_clip=args.target_min_clip,
+        max_clip=args.target_max_clip,
+    )
+
+
+def build_inter_datasets(args: Namespace) -> dict:
+    """Build train / val / test datasets for inter-chromosomal mode.
+
+    Three modes (in priority order):
+    1. ``--inter_intervals_dir``: load pre-computed train/val/test CSVs from directory
+    2. ``--inter_intervals_file``: single CSV, split by chromosome pairs
+    3. Random sampling: ``--inter_random_samples_per_epoch``
+
+    Returns
+    -------
+    dict
+        Keys: ``train_ds``, ``val_ds``, ``test_ds``,
+        ``train_df``, ``val_df``, ``test_df``,
+        ``val_chroms``, ``test_chroms``.
+    """
+    input_sources = build_input_sources(args)
+    target_source = build_inter_target_source(args)
+
+    random_window_bins = args.window_size // args.resolution
+
+    if args.inter_intervals_dir is not None:
+        # ---- Pre-computed intervals from preprocess_inter.py ----
+        # No need for fold/chrom splits — CSVs already contain train/val/test
+        intervals_dir = args.inter_intervals_dir
+        logger.info("Loading pre-computed inter intervals from: %s", intervals_dir)
+
+        train_df = _normalise_inter_chroms(
+            pd.read_csv(os.path.join(intervals_dir, "train.csv"))
+        )
+        val_df = _normalise_inter_chroms(
+            pd.read_csv(os.path.join(intervals_dir, "val.csv"))
+        )
+        test_df = _normalise_inter_chroms(
+            pd.read_csv(os.path.join(intervals_dir, "test.csv"))
+        )
+
+        # Extract chrom lists from CSVs for metadata
+        all_chroms_in_df = set(
+            train_df["chrom1"].tolist() + train_df["chrom2"].tolist()
+            + val_df["chrom1"].tolist() + val_df["chrom2"].tolist()
+            + test_df["chrom1"].tolist() + test_df["chrom2"].tolist()
+        )
+        val_chroms = sorted(
+            set(val_df["chrom1"].tolist() + val_df["chrom2"].tolist())
+            - set(train_df["chrom1"].tolist() + train_df["chrom2"].tolist())
+        )
+        test_chroms = sorted(
+            set(test_df["chrom1"].tolist() + test_df["chrom2"].tolist())
+            - set(train_df["chrom1"].tolist() + train_df["chrom2"].tolist())
+            - set(val_chroms)
+        )
+
+        train_ds = InterChromDataset(
+            intervals=train_df,
+            input_sources=input_sources,
+            target_source=target_source,
+            rc_prob=args.rc_prob,
+            shift_prob=args.shift_prob,
+            max_seq_shift=args.max_seq_shift,
+            split_mode="train",
+            verbose=args.verbose,
+            dataset_name="inter_train",
+        )
+        val_ds = InterChromDataset(
+            intervals=val_df,
+            input_sources=input_sources,
+            target_source=target_source,
+            split_mode="val",
+            verbose=args.verbose,
+            dataset_name="inter_val",
+        )
+        test_ds = InterChromDataset(
+            intervals=test_df,
+            input_sources=input_sources,
+            target_source=target_source,
+            split_mode="test",
+            verbose=args.verbose,
+            dataset_name="inter_test",
+        )
+
+    else:
+        # ---- Need fold/chrom splits for other modes ----
+        val_chroms, test_chroms = _resolve_chrom_splits(args)
+        all_chroms = list(HG38_CHROM_SIZES.keys())
+        train_chroms = [c for c in all_chroms if c not in val_chroms + test_chroms]
+
+        if args.inter_intervals_file is not None:
+            # ---- Fixed-interval mode ----
+            intervals = _normalise_inter_chroms(pd.read_csv(args.inter_intervals_file))
+
+            train_df = intervals[
+                ~intervals["chrom1"].isin(val_chroms + test_chroms)
+                & ~intervals["chrom2"].isin(val_chroms + test_chroms)
+            ].reset_index(drop=True)
+            val_df = intervals[
+                intervals["chrom1"].isin(val_chroms)
+                | intervals["chrom2"].isin(val_chroms)
+            ].reset_index(drop=True)
+            test_df = intervals[
+                (intervals["chrom1"].isin(test_chroms)
+                 | intervals["chrom2"].isin(test_chroms))
+                & ~intervals["chrom1"].isin(val_chroms)
+                & ~intervals["chrom2"].isin(val_chroms)
+            ].reset_index(drop=True)
+
+            train_ds = InterChromDataset(
+                intervals=train_df,
+                input_sources=input_sources,
+                target_source=target_source,
+                rc_prob=args.rc_prob,
+                shift_prob=args.shift_prob,
+                max_seq_shift=args.max_seq_shift,
+                train_chroms=train_chroms,
+                val_chroms=val_chroms,
+                test_chroms=test_chroms,
+                split_mode="train",
+                verbose=args.verbose,
+                dataset_name="inter_train",
+            )
+            val_ds = InterChromDataset(
+                intervals=val_df,
+                input_sources=input_sources,
+                target_source=target_source,
+                train_chroms=train_chroms,
+                val_chroms=val_chroms,
+                test_chroms=test_chroms,
+                split_mode="val",
+                verbose=args.verbose,
+                dataset_name="inter_val",
+            )
+            test_ds = InterChromDataset(
+                intervals=test_df,
+                input_sources=input_sources,
+                target_source=target_source,
+                train_chroms=train_chroms,
+                val_chroms=val_chroms,
+                test_chroms=test_chroms,
+                split_mode="test",
+                verbose=args.verbose,
+                dataset_name="inter_test",
+            )
+        else:
+            # ---- Random-mode ----
+            if args.inter_random_samples_per_epoch is None:
+                raise ValueError(
+                    "--inter_random_samples_per_epoch is required when "
+                    "--inter_intervals_dir and --inter_intervals_file are not provided "
+                    "and --inter_mode is set."
+                )
+            train_df = pd.DataFrame()
+            val_df = pd.DataFrame()
+            test_df = pd.DataFrame()
+
+            train_ds = InterChromDataset(
+                intervals=None,
+                input_sources=input_sources,
+                target_source=target_source,
+                rc_prob=args.rc_prob,
+                shift_prob=args.shift_prob,
+                max_seq_shift=args.max_seq_shift,
+                random_samples_per_epoch=args.inter_random_samples_per_epoch,
+                random_window_bins=random_window_bins,
+                train_chroms=train_chroms,
+                val_chroms=val_chroms,
+                test_chroms=test_chroms,
+                split_mode="train",
+                verbose=args.verbose,
+                dataset_name="inter_train",
+            )
+            val_ds = InterChromDataset(
+                intervals=None,
+                input_sources=input_sources,
+                target_source=target_source,
+                random_samples_per_epoch=max(1, int(args.inter_random_samples_per_epoch * 0.2)),
+                random_window_bins=random_window_bins,
+                train_chroms=train_chroms,
+                val_chroms=val_chroms,
+                test_chroms=test_chroms,
+                split_mode="val",
+                verbose=args.verbose,
+                dataset_name="inter_val",
+            )
+            test_ds = InterChromDataset(
+                intervals=None,
+                input_sources=input_sources,
+                target_source=target_source,
+                random_samples_per_epoch=max(1, int(args.inter_random_samples_per_epoch * 0.2)),
+                random_window_bins=random_window_bins,
+                train_chroms=train_chroms,
+                val_chroms=val_chroms,
+                test_chroms=test_chroms,
+                split_mode="test",
+                verbose=args.verbose,
+                dataset_name="inter_test",
+            )
+
+    logger.info(
+        "Inter-chromosomal split sizes — train: %d, val: %d, test: %d",
+        len(train_ds),
+        len(val_ds),
+        len(test_ds),
+    )
+
+    return dict(
+        train_ds=train_ds,
+        val_ds=val_ds,
+        test_ds=test_ds,
+        train_df=train_df,
+        val_df=val_df,
+        test_df=test_df,
+        val_chroms=val_chroms,
+        test_chroms=test_chroms,
+    )
+
+
+def _normalise_inter_chroms(df: pd.DataFrame) -> pd.DataFrame:
+    """Ensure inter-chromosomal interval columns have 'chr' prefix."""
+    df = df.copy()
+    for col in ("chrom1", "chrom2"):
+        df[col] = (
+            df[col].astype(str).apply(lambda c: c if c.startswith("chr") else f"chr{c}")
+        )
+    return df
+
+
+def build_inter_model(
+    args: Namespace,
+    train_ds: InterChromDataset,
+    val_chroms: list[str],
+    test_chroms: list[str],
+):
+    """Create the EpiFoldInterLightning module."""
+
+    # Resolve GPU devices
+    if args.devices == "auto":
+        devices = list(range(torch.cuda.device_count()))
+    else:
+        devices = [int(x) for x in args.devices.replace(" ", "").split(",")]
+    logger.info("Using devices: %s", devices)
+
+    # Data params
+    data_params = dict(
+        cool_files=args.cool_files,
+        resolution=args.resolution,
+        genome=args.genome,
+        window_size=args.window_size,
+        bw_files=args.bw_files,
+        bw_transforms=args.bw_transforms,
+        cnv_file=args.cnv_file,
+        target_crop_size=args.target_crop_size,
+        target_min_clip=args.target_min_clip,
+        target_max_clip=args.target_max_clip,
+        augmentation=dict(
+            rc_prob=args.rc_prob,
+            shift_prob=args.shift_prob,
+            max_seq_shift=args.max_seq_shift,
+        ),
+        use_fold=args.use_fold,
+        val_chroms=val_chroms,
+        test_chroms=test_chroms,
+        inter_intervals_file=args.inter_intervals_file,
+        inter_random_samples_per_epoch=args.inter_random_samples_per_epoch,
+        seed=args.seed,
+    )
+
+    # Get input channels from a sample
+    sample = train_ds[0]
+    input_channels = sample[0].shape[0]  # input1 shape
+
+    # Model architecture params
+    model_params = dict(
+        input_seq_len=args.window_size,
+        input_channels=input_channels,
+        chunk_size=train_ds.resolution,
+        target_crop_size=args.target_crop_size,
+        n_tasks=len(args.cool_files),
+        inter_mode=True,
+        **_DEFAULT_MODEL_PARAMS,
+    )
+
+    # Override from YAML
+    if args.model_params:
+        with open(args.model_params) as f:
+            model_params.update(yaml.safe_load(f))
+        model_params["inter_mode"] = True  # Force inter_mode
+        shutil.copy2(
+            args.model_params, os.path.join(args.output_dir, "model_params.yaml")
+        )
+
+    train_params = dict(
+        batch_size=args.batch_size,
+        devices=devices,
+        num_workers=args.num_workers,
+        learning_rate=args.learning_rate,
+        precision=args.precision,
+        weight_decay=args.weight_decay,
+        gradient_clip_val=args.gradient_clip_val,
+        accumulate_grad_batches=args.accumulate_grad_batches,
+        pearson_loss_weight=args.pearson_loss_weight,
+        hotspot_loss_weight=args.hotspot_loss_weight,
+        hotspot_quantile=args.hotspot_quantile,
+        hotspot_min_target=args.hotspot_min_target,
+        hotspot_mode=args.hotspot_mode,
+        hotspot_patch_size=args.hotspot_patch_size,
+        hotspot_background_size=args.hotspot_background_size,
+        hotspot_min_pixels=args.hotspot_min_pixels,
+        hotspot_min_span=args.hotspot_min_span,
+        hotspot_donut_enrichment=args.hotspot_donut_enrichment,
+        hotspot_stripe_enrichment=args.hotspot_stripe_enrichment,
+        compile_model=args.compile_model,
+        max_epochs=args.max_epochs,
+        output_dir=args.output_dir,
+        checkpoint=True,
+        early_stopping=True,
+        patience=args.patience,
+        verbose=args.verbose,
+    )
+
+    scheduler_params = dict(
+        warmup_epochs=args.warmup_epochs,
+        T_max=max(1, args.max_epochs - args.warmup_epochs),
+        eta_min=1e-6,
+    )
+
+    lightning_model = epifold.lighting.EpiFoldInterLightning(
+        data_params=data_params,
+        model_params=model_params,
+        train_params=train_params,
+        scheduler_params=scheduler_params,
+    )
+
+    return lightning_model, devices
+
+
+def run_inter_training(args: Namespace) -> None:
+    """Full inter-chromosomal training pipeline."""
+    pl.seed_everything(args.seed, workers=True)
+    os.makedirs(args.output_dir, exist_ok=True)
+
+    # ---- logging ----
+    local_rank = int(os.environ.get("LOCAL_RANK", 0))
+    _setup_logging(args.output_dir, local_rank, args.verbose)
+    logger.info("Command: %s", " ".join(sys.argv))
+    logger.info("Hostname: %s", os.uname().nodename)
+    logger.info("Mode: inter-chromosomal")
+    if torch.cuda.is_available():
+        logger.info(
+            "GPU: %s x %d",
+            torch.cuda.get_device_name(local_rank),
+            torch.cuda.device_count(),
+        )
+    logger.info("Args: %s", args)
+
+    # ---- datasets ----
+    data = build_inter_datasets(args)
+    train_ds, val_ds = data["train_ds"], data["val_ds"]
+
+    # ---- model ----
+    lightning_model, devices = build_inter_model(
+        args, train_ds, data["val_chroms"], data["test_chroms"]
+    )
+
+    # Log model info
+    with open(os.path.join(args.output_dir, "model.txt"), "w") as f:
+        f.write(str(lightning_model))
+
+    summary = summarize(lightning_model, max_depth=1)
+    logger.info("\n%s", summary)
+
+    # ---- train ----
+    logger.info("Starting inter-chromosomal training")
+    lightning_model.train_on_dataset(train_ds, val_ds)
+    logger.info("Training complete")
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -537,7 +940,10 @@ def _setup_logging(output_dir: str, local_rank: int, verbose: bool) -> None:
 def main():
     """Parse CLI arguments and run training."""
     args = parse_args()
-    run_training(args)
+    if args.inter_mode:
+        run_inter_training(args)
+    else:
+        run_training(args)
 
 
 if __name__ == "__main__":

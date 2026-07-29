@@ -538,3 +538,143 @@ class CoolFeatureSource(GenomicFeatureSource):
             result = result[:, ::-1, ::-1].copy()
 
         return result
+
+
+class InterCoolFeatureSource(GenomicFeatureSource):
+    """Inter-chromosomal contact matrix from cool/mcool files.
+
+    Returns shape ``(T, N, N)`` where *T* is the number of cool files and
+    *N* = region_length / resolution.
+
+    Unlike :class:`CoolFeatureSource`, this source fetches the **off-diagonal
+    block** of the genome-wide contact matrix corresponding to the interaction
+    between two different genomic regions (typically on different chromosomes).
+
+    Uses simple ``log2(counts + 1)`` normalization (no diagonal O/E).
+
+    Parameters
+    ----------
+    file_paths : str or list[str]
+        Path(s) to ``.cool`` or ``.mcool`` files.
+    resolution : int
+        Bin resolution in bp (required for ``.mcool``).
+    crop_size : int
+        Bins to crop from each matrix edge (default ``0``).
+    min_clip, max_clip : float, optional
+        Value clipping bounds applied after normalization.
+    """
+
+    def __init__(
+        self,
+        file_paths: Union[str, list[str]],
+        resolution: int,
+        crop_size: int = 0,
+        min_clip: Optional[float] = None,
+        max_clip: Optional[float] = None,
+        *,
+        name: str = "inter_cool",
+    ):
+        super().__init__(name=name)
+        self.crop_size = crop_size
+        self.min_clip = min_clip
+        self.max_clip = max_clip
+
+        paths = [file_paths] if isinstance(file_paths, str) else list(file_paths)
+        self._resolution = resolution
+        self._coolers: list[cooler.Cooler] = []
+        for path in paths:
+            if path.endswith(".mcool"):
+                self._coolers.append(
+                    cooler.Cooler(f"{path}::resolutions/{resolution}")
+                )
+            else:
+                self._coolers.append(cooler.Cooler(path))
+                self._resolution = int(self._coolers[-1].info["bin-size"])
+
+        # Detect chromosome naming convention
+        cool_chroms = self._coolers[0].chroms()[:]["name"].tolist()
+        self._cool_has_chr_prefix = any(c.startswith("chr") for c in cool_chroms)
+
+    @property
+    def resolution(self) -> int:
+        return self._resolution
+
+    @property
+    def num_channels(self) -> int:
+        return len(self._coolers)
+
+    @property
+    def coolers(self) -> list[cooler.Cooler]:
+        return self._coolers
+
+    def _to_cool_chrom(self, chrom: str) -> str:
+        """Convert internal 'chr'-prefixed name to the cooler's convention."""
+        chrom = str(chrom)
+        if self._cool_has_chr_prefix:
+            if not chrom.startswith("chr"):
+                return f"chr{chrom}"
+            return chrom
+        else:
+            if chrom.startswith("chr"):
+                return chrom[3:]
+            return chrom
+
+    def fetch(
+        self,
+        chrom1: str,
+        start1: int,
+        end1: int,
+        chrom2: str,
+        start2: int,
+        end2: int,
+        *,
+        rc: bool = False,
+    ) -> np.ndarray:
+        """Fetch inter-chromosomal contact matrix.
+
+        Parameters
+        ----------
+        chrom1, start1, end1 : str, int, int
+            First genomic region.
+        chrom2, start2, end2 : str, int, int
+            Second genomic region.
+        rc : bool
+            Unused for inter-chromosomal (kept for API consistency).
+
+        Returns
+        -------
+        np.ndarray
+            Shape ``(T, N, N)`` after optional cropping and clipping.
+        """
+        cool_chrom1 = self._to_cool_chrom(chrom1)
+        cool_chrom2 = self._to_cool_chrom(chrom2)
+        region1 = f"{cool_chrom1}:{start1}-{end1}"
+        region2 = f"{cool_chrom2}:{start2}-{end2}"
+
+        # Expected number of bins (model chunk count)
+        n1 = (end1 - start1) // self._resolution
+        n2 = (end2 - start2) // self._resolution
+
+        dat = []
+        for clr in self._coolers:
+            matrix = clr.matrix(balance=False).fetch(region1, region2)
+            # Crop to expected dimensions (cooler may return extra bins
+            # at chromosome boundaries)
+            matrix = matrix[:n1, :n2]
+            matrix = np.log2(matrix + 1).astype(np.float32)
+            dat.append(matrix)
+
+        # Crop edges
+        if self.crop_size > 0:
+            c = self.crop_size
+            dat = [d[c:-c, c:-c] for d in dat]
+
+        result = np.stack(dat)
+
+        # Value clipping
+        if self.max_clip is not None:
+            result = np.clip(result, a_min=None, a_max=self.max_clip)
+        if self.min_clip is not None:
+            result = np.clip(result, a_min=self.min_clip, a_max=None)
+
+        return result

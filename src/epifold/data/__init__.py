@@ -13,9 +13,13 @@ This package provides:
   - :class:`CNVFeatureSource` — ASCAT CNV copy-number tracks
   - :class:`OrcaAuxFeatureSource` — Orca auxiliary BED features
   - :class:`CoolFeatureSource` — Hi-C/HiChIP contact matrices from cool/mcool
+  - :class:`InterCoolFeatureSource` — inter-chromosomal contact matrices
 
 - :class:`ChromatinInteractionDataset`: A PyTorch ``Dataset`` that composes
   feature sources into training samples with stochastic augmentation.
+
+- :class:`InterChromDataset`: A PyTorch ``Dataset`` for **inter-chromosomal**
+  interaction prediction with chromosome-pair-based train/val/test splits.
 
 - Normalization functions for contact matrices:
   - :func:`normalize_log2` — simple log2(x + 1)
@@ -34,8 +38,9 @@ from epifold.data.sources import (
     CNVFeatureSource,
     OrcaAuxFeatureSource,
     CoolFeatureSource,
+    InterCoolFeatureSource,
 )
-from epifold.data.dataset import ChromatinInteractionDataset
+from epifold.data.dataset import ChromatinInteractionDataset, InterChromDataset
 from epifold.data.normalization import normalize_log2, normalize_akita, normalize_orca
 from epifold.data.cnv_utils import load_cnv_segments, get_cnv_track
 
@@ -47,8 +52,10 @@ __all__ = [
     "CNVFeatureSource",
     "OrcaAuxFeatureSource",
     "CoolFeatureSource",
+    "InterCoolFeatureSource",
     # Dataset
     "ChromatinInteractionDataset",
+    "InterChromDataset",
     # Normalization
     "normalize_log2",
     "normalize_akita",
