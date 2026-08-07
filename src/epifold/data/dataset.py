@@ -112,7 +112,6 @@ class ChromatinInteractionDataset(Dataset):
         self.input_sources = list(input_sources)
         self.target_source = target_source
         self.resolution = target_source.resolution
-
         self.rc_prob = rc_prob
         self.shift_prob = shift_prob
         self.max_seq_shift = max_seq_shift
@@ -219,7 +218,13 @@ class ChromatinInteractionDataset(Dataset):
         Returns chromosome in internal 'chr'-prefixed convention.
         """
         rng = np.random.default_rng()
-        matrix_fetcher = self.target_source.coolers[0].matrix(balance=False)
+        # Match the validity check to balanced-target normalizations such as
+        # Akita. Raw counts contain no balancing NaNs, which would make
+        # random_nan_ratio_threshold ineffective.
+        use_balanced = (
+            self.target_source.normalization == "akita" or self.target_source.balance
+        )
+        matrix_fetcher = self.target_source.coolers[0].matrix(balance=use_balanced)
 
         for _ in range(self.random_max_retries):
             row = self.random_bin_df.iloc[int(rng.integers(0, len(self.random_bin_df)))]

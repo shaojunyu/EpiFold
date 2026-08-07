@@ -34,7 +34,7 @@ class Conv1dTower(grelu.model.blocks.ConvTower):
     """1D Convolutional tower. Adapted from relu.model.blocks.ConvTower with enhancements:
     - support for different input channels
     - support for calculating output sequence length
-    - support for returning low-level skip features (UNet-style)
+    - support for returning intermediate encoder features for skip connections
     """
 
     def __init__(
@@ -50,7 +50,7 @@ class Conv1dTower(grelu.model.blocks.ConvTower):
             input_seq_len: length of the input sequence
             in_channels: number of input channels
             skip_layers: indices of encoder blocks whose outputs are returned
-                as low-level skip features for UNet-style fusion.
+                for fusion with the transformer output.
                 Supports negative indexing (e.g. -1 = last block, -3 = third from last).
             **kwargs: additional arguments to pass to grelu.model.blocks.ConvTower:
                 n_blocks: Number of convolutional blocks, including the stem
@@ -85,7 +85,7 @@ class Conv1dTower(grelu.model.blocks.ConvTower):
         self._skip_set = set(self.skip_layers)
 
         # Enable return_pre_pool on skip-layer blocks so we capture
-        # higher-resolution features before pooling for UNet fusion.
+        # higher-resolution features before pooling for skip fusion.
         for idx in self.skip_layers:
             block = self.blocks[idx]
             if hasattr(block, "return_pre_pool"):
@@ -128,7 +128,7 @@ class Conv1dTower(grelu.model.blocks.ConvTower):
         """Forward pass. Returns (output, skip_features) if skip_layers is set.
 
         Skip features are captured *before* pooling (via return_pre_pool)
-        to preserve higher spatial resolution for UNet-style fusion.
+        to preserve higher spatial resolution for skip fusion.
         """
         skips = []
         for i, block in enumerate(self.blocks):
@@ -184,7 +184,7 @@ class SkipProjection(nn.Module):
 
     Pipeline: AttentionPool1d -> Linear -> (B, embedding_dim, n_chunks).
     Used to bring low-level encoder features into the transformer output
-    space for UNet-style fusion before 2D pairwise conversion.
+    space for skip fusion before 2D pairwise conversion.
 
     Args:
         in_channels: Number of channels in the 1D encoder skip feature
@@ -221,7 +221,7 @@ class SkipProjection2d(nn.Module):
 
     Pipeline: AttentionPool1d → Linear → outer concat → (B, 2*proj_dim, n, n).
     Used to bring encoder skip features into the 2D decoder space for
-    UNet-style fusion at the decoder head.
+    skip fusion at the decoder head.
 
     Args:
         in_channels: Number of channels in the 1D encoder skip feature

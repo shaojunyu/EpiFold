@@ -229,9 +229,6 @@ def build_datasets(
             intervals=None,
             input_sources=input_sources,
             target_source=target_source,
-            rc_prob=args.rc_prob,
-            shift_prob=args.shift_prob,
-            max_seq_shift=args.max_seq_shift,
             random_samples_per_epoch=int(
                 args.random_samples_per_epoch * 0.2
             ),  # 20% validation
@@ -245,9 +242,6 @@ def build_datasets(
             intervals=None,
             input_sources=input_sources,
             target_source=target_source,
-            rc_prob=args.rc_prob,
-            shift_prob=args.shift_prob,
-            max_seq_shift=args.max_seq_shift,
             random_samples_per_epoch=int(
                 args.random_samples_per_epoch * 0.2
             ),  # 20% test
@@ -364,7 +358,6 @@ def build_model(
         seed=args.seed,
     )
 
-    # Model architecture params
     model_params = dict(
         input_seq_len=args.window_size,
         input_channels=train_ds[0][0].shape[0],
@@ -468,7 +461,6 @@ def run_training(args: Namespace) -> None:
         or lightning_model.model.decoder.tower
     )
     logger.info("Decoder RF: %s", decoder_tower.receptive_field)
-
     summary = summarize(lightning_model, max_depth=1)
     logger.info("\n%s", summary)
     # ---- train ----
@@ -845,7 +837,6 @@ def build_inter_model(
         shutil.copy2(
             args.model_params, os.path.join(args.output_dir, "model_params.yaml")
         )
-
     train_params = dict(
         batch_size=args.batch_size,
         devices=devices,

@@ -26,15 +26,15 @@ class EpiFoldModel(nn.Module):
         input_channels: number of input channels, default is 4 for ATCG
         chunk_size: size of the chunk
         embedding_dim: size of the embedding for each chunk
-        encoder_params: parameters for the encoder, passed to grelu.model.blocks.ConvTower
+        target_crop_size: bins cropped from each decoder-output edge.
         transformer_params: parameters for the transformer, passed to grelu.model.blocks.TransformerTower
         decoder_params: parameters for the decoder, passed to epifold.blocks.Conv2dTower
-        unet_params: parameters for UNet-style skip connections. Encoder intermediate
-            features are fused with the transformer output at the 1D chunk-embedding
-            level (before pairwise 2D conversion).
-            skip_layers: which encoder blocks to capture. Supports negative
-                indexing (e.g. [-1, -3] = last and third-from-last block).
-            skip_act_func: activation for fusion (default: 'gelu')
+        encoder_params: may include ``skip_layers`` and ``skip_act_func``.
+            Selected encoder block outputs are projected and added to the
+            transformer output before pairwise 2D conversion.
+        pair_feature_mode: pair representation passed to the 2D decoder.
+            ``concat`` preserves the legacy [x_i, x_j] representation;
+            ``mean_absdiff`` is symmetric by construction.
         inter_mode: if True, enables inter-chromosomal mode. Use forward_inter(x1, x2)
             for cross-chromosomal predictions. In inter_mode, relative positional
             embeddings are disabled and symmetric2d is not applied.
@@ -52,9 +52,10 @@ class EpiFoldModel(nn.Module):
         n_tasks: int = 1,  # number of tasks, default is 1
         diagonal_offset: int = 0,  # offset for the diagonal, used to ignore the first n diagonals.
         use_symmetric2d: bool = True,  # whether to use symmetric2d layer
+        pair_feature_mode: str = "concat",
         inter_mode: bool = False,  # whether to use inter-chromosomal mode
-        # rel_pos_dim: int = None,  # dim of rel pos embeddings. Defaults to transformer_params['n_pos_features']
-        # max_rel_dist: int = 1000,  # maximum relative distance for embeddings
+        rel_pos_dim: int = 0,  # pairwise relative-distance embedding dim (intra only)
+        max_rel_dist: Optional[int] = None,  # defaults to input_seq_len // chunk_size
         num_1d_features: int = 0,  # number of auxiliary 1D targets
         # ---- inter-chrom positional embedding (per-axis) ----
         inter_pos_emb_dim: int = 0,  # 0 disables pairwise pos channels
@@ -99,6 +100,8 @@ class EpiFoldModel(nn.Module):
             "residual": True,
             "act_func": "gelu",
             "order": "ACNDR",
+            "skip_layers": [5, 7, 9],
+            "skip_act_func": "gelu",
         },
         transformer_params: dict = {
             "n_blocks": 4,
@@ -123,10 +126,6 @@ class EpiFoldModel(nn.Module):
             "act_func": "gelu",
             "order": "ACNDR",
         },
-        unet_params: Optional[dict] = {
-            "skip_layers": [5, 7, 9],
-            "skip_act_func": "gelu",
-        },
     ) -> None:
         super(EpiFoldModel, self).__init__()
         self.input_seq_len = input_seq_len
@@ -138,6 +137,18 @@ class EpiFoldModel(nn.Module):
         self.n_tasks = n_tasks
         self.diagonal_offset = diagonal_offset
         self.use_symmetric2d = use_symmetric2d
+        pair_channel_multipliers = {
+            "concat": 2,
+            "mean_absdiff": 2,
+        }
+        if pair_feature_mode not in pair_channel_multipliers:
+            raise ValueError(
+                "pair_feature_mode must be one of "
+                f"{sorted(pair_channel_multipliers)}, "
+                f"got {pair_feature_mode!r}."
+            )
+        self.pair_feature_mode = pair_feature_mode
+        self.pair_channel_multiplier = pair_channel_multipliers[pair_feature_mode]
         self.inter_mode = inter_mode
 
         # Inter-chrom positional + cross-attention configuration
@@ -155,6 +166,12 @@ class EpiFoldModel(nn.Module):
         self.inter_pairwise_interactions = (
             inter_pairwise_interactions if inter_mode else False
         )
+        if self.pair_feature_mode != "concat" and self.inter_pairwise_interactions:
+            raise ValueError(
+                "inter_pairwise_interactions cannot be combined with "
+                f"pair_feature_mode={self.pair_feature_mode!r} because "
+                "interaction channels would be duplicated."
+            )
         # Chromosome-identity embedding configuration.
         self.inter_chr_emb_dim = inter_chr_emb_dim if inter_mode else 0
         if self.inter_mode and self.inter_chr_emb_dim > 0:
@@ -171,17 +188,13 @@ class EpiFoldModel(nn.Module):
         if self.inter_mode and self.inter_chr_pair_emb_dim > 0:
             self.n_chrom_pairs = N_HG38_CHROM * (N_HG38_CHROM - 1) // 2
 
-        # UNet skip connections (Borzoi-inspired)
         # Copy dicts to avoid mutating default arguments
         encoder_params = dict(encoder_params)
         transformer_params = dict(transformer_params)
         decoder_params = dict(decoder_params)
 
-        self.unet_enabled = (
-            unet_params is not None and len(unet_params.get("skip_layers", [])) > 0
-        )
-        if self.unet_enabled:
-            encoder_params["skip_layers"] = unet_params["skip_layers"]
+        skip_act_func = encoder_params.pop("skip_act_func", "gelu")
+        self.skip_connection_enabled = bool(encoder_params.get("skip_layers"))
 
         # The encoder processes chunks of size chunk_size + 2*overlap_size.
         # The full encoder output (including overlap tokens) is flattened and
@@ -192,18 +205,18 @@ class EpiFoldModel(nn.Module):
         encoder_params["input_seq_len"] = encoder_chunk_size
         self.seq_encoder = Conv1dTower(**encoder_params)
 
-        # UNet skip projections for 1D fusion (transformer output level)
-        if self.unet_enabled:
+        # Project selected encoder features into the transformer output space.
+        if self.skip_connection_enabled:
             skip_channels = self.seq_encoder.get_skip_channels()
             self.skip_projections = nn.ModuleList(
                 [SkipProjection(ch, embedding_dim) for ch in skip_channels]
             )
-            self._skip_act_func = unet_params.get("skip_act_func", "gelu")
+            self._skip_act_func = skip_act_func
 
         # Chunk embedding projection
         self.encoder_out_channels = self.seq_encoder.out_channels
-        if self.unet_enabled:
-            # UNet mode: attention pooling + linear projection
+        if self.skip_connection_enabled:
+            # Skip-connection mode: attention pooling + linear projection
             self.pool = AttentionPool1d(self.encoder_out_channels)
             if self.encoder_out_channels != embedding_dim:
                 self.proj = nn.Linear(self.encoder_out_channels, embedding_dim)
@@ -226,15 +239,20 @@ class EpiFoldModel(nn.Module):
         else:
             self.symmetric2d = nn.Identity()
 
-        # Add relative positional encoding (pairwise, for decoder)
-        # DISABLED: testing whether pairwise rel_pos_emb is necessary
-        # self.rel_pos_dim = transformer_params.get("n_pos_features", 32)
-        # self.max_rel_dist = (
-        #     input_seq_len // chunk_size + 1
-        # )  # max relative distance in number of chunks
-        # if self.rel_pos_dim > 0:
-        #     self.rel_pos_emb = nn.Embedding(self.max_rel_dist, self.rel_pos_dim)
-        self.rel_pos_dim = 0
+        # Pairwise relative distance is meaningful only within a chromosome.
+        self.rel_pos_dim = rel_pos_dim if not inter_mode else 0
+        if self.rel_pos_dim > 0:
+            self.max_rel_dist = (
+                input_seq_len // chunk_size
+                if max_rel_dist is None
+                else max_rel_dist
+            )
+            if self.max_rel_dist <= 0:
+                raise ValueError("max_rel_dist must be positive.")
+            self.rel_pos_emb = nn.Embedding(self.max_rel_dist, self.rel_pos_dim)
+        else:
+            self.max_rel_dist = 0
+            self.rel_pos_emb = None
 
         # ---- inter-chrom per-axis positional embeddings ----
         # Two distinct positional embeddings:
@@ -297,18 +315,21 @@ class EpiFoldModel(nn.Module):
         else:
             self.cross_attn_tower = None
 
-        # UNet fusion layer: fuse skip features with transformer output
-        if self.unet_enabled:
+        # Fuse projected encoder features with the transformer output.
+        if self.skip_connection_enabled:
             self.skip_fusion_norm = nn.LayerNorm(embedding_dim)
             self.skip_fusion_act = Activation(self._skip_act_func)
 
         # decoder
         # In inter mode with pairwise-cat positional embeddings, the pairwise
-        # The decoder receives 2*embedding_dim axis-concatenation channels,
-        # optionally another 2*embedding_dim product/difference channels,
+        # The decoder receives 2*embedding_dim base pair channels
+        # (axis concatenation or mean/absolute difference), optionally another
+        # 2*embedding_dim product/difference channels in legacy inter mode,
         # 2*inter_pos_emb_dim positional channels, and an optional
         # inter_chr_pair_emb_dim chromosome-pair bias.
-        decoder_in_channels = embedding_dim * 2
+        decoder_in_channels = (
+            embedding_dim * self.pair_channel_multiplier + self.rel_pos_dim
+        )
         if self.inter_mode and self.inter_pairwise_interactions:
             decoder_in_channels += embedding_dim * 2
         if self.inter_mode and self.inter_pos_emb_dim > 0:
@@ -316,8 +337,8 @@ class EpiFoldModel(nn.Module):
         if self.inter_mode and self.inter_chr_pair_emb_dim > 0:
             decoder_in_channels += self.inter_chr_pair_emb_dim
         decoder_params["in_channels"] = decoder_in_channels
-        if self.unet_enabled:
-            # UNet mode: separate tower + complex head (with optional decoder skips)
+        if self.skip_connection_enabled:
+            # Skip-connection mode uses a separate tower and projection head.
             self.decoder_tower = Conv2dTower(**decoder_params)
             self.decoder_skip_enabled = len(self.decoder_tower.skip_layers) > 0
             if self.decoder_skip_enabled:
@@ -333,8 +354,8 @@ class EpiFoldModel(nn.Module):
                 nn.Conv2d(head_mid, n_tasks, kernel_size=1),
             )
         else:
-            # Default (Mar17): Sequential(tower, head) with simple Conv2d head
             decoder_tower = Conv2dTower(**decoder_params)
+            # Preserve legacy module names for checkpoint compatibility.
             self.decoder = nn.Sequential(
                 OrderedDict(
                     [
@@ -342,12 +363,33 @@ class EpiFoldModel(nn.Module):
                         (
                             "head",
                             nn.Conv2d(
-                                decoder_tower.out_channels, n_tasks, kernel_size=1
+                                decoder_tower.out_channels,
+                                n_tasks,
+                                kernel_size=1,
                             ),
                         ),
                     ]
                 )
             )
+
+    def _apply_decoder(self, x: torch.Tensor) -> torch.Tensor:
+        """Apply the 2D decoder while preserving optional decoder skips."""
+        if self.skip_connection_enabled:
+            if self.decoder_skip_enabled:
+                x, decoder_skips = self.decoder_tower(x)
+                x = torch.cat([x] + decoder_skips, dim=1)
+            else:
+                x = self.decoder_tower(x)
+            return self.decoder_head(x)
+        return self.decoder(x)
+
+    def _build_pair_features(
+        self, x_i: torch.Tensor, x_j: torch.Tensor
+    ) -> list[torch.Tensor]:
+        """Build the shared intra/inter representation for a pair of loci."""
+        if self.pair_feature_mode == "mean_absdiff":
+            return [(x_i + x_j) * 0.5, torch.abs(x_i - x_j)]
+        return [x_i, x_j]
 
     def forward(self, x) -> torch.Tensor:
         batch_size, _, length = x.shape  # (B, C, L)
@@ -376,14 +418,14 @@ class EpiFoldModel(nn.Module):
                 chunk_size=self.chunk_size,
             )
 
-        # 2. encode sequence chunks (with optional skip features for UNet)
-        if self.unet_enabled:
+        # 2. encode sequence chunks and optionally collect skip features.
+        if self.skip_connection_enabled:
             x, skip_features = self.seq_encoder(x)
         else:
             x = self.seq_encoder(x)
 
         # 3. pool/flatten + project to embedding dim
-        if self.unet_enabled:
+        if self.skip_connection_enabled:
             x = self.pool(x)  # (B*n_chunks, out_channels)
         else:
             x = x.flatten(1)  # (B*n_chunks, out_channels * seq_len)
@@ -396,8 +438,8 @@ class EpiFoldModel(nn.Module):
         )
         x = self.transformer_tower(x)  # (B, embedding_dim, n_chunk)
 
-        # 4.5 UNet fusion: add encoder skip features to transformer output
-        if self.unet_enabled:
+        # 4.5 Add projected encoder skip features to the transformer output.
+        if self.skip_connection_enabled:
             for proj, skip_feat in zip(self.skip_projections, skip_features):
                 x = x + proj(skip_feat, batch_size, n_chunks)
             # LayerNorm over embedding dim (permute to n_chunk last for LN)
@@ -414,32 +456,19 @@ class EpiFoldModel(nn.Module):
         # Create x_j (broadcast along columns): (batch, channels, 1, length) -> (batch, channels, length, length)
         x_j = x.reshape(B, C, 1, L).expand(B, C, L, L)
 
-        # Add relative positional embeddings if enabled
-        # DISABLED: pairwise rel_pos_emb removed
-        # if self.rel_pos_dim > 0:
-        #     pos = torch.arange(L, device=x.device)
-        #     rel_dist = torch.abs(pos.unsqueeze(0) - pos.unsqueeze(1))
-        #     rel_dist = torch.clamp(rel_dist, max=self.max_rel_dist - 1)
-        #     rel_pos_features = self.rel_pos_emb(rel_dist)
-        #     rel_pos_features = (
-        #         rel_pos_features.permute(2, 0, 1).unsqueeze(0).expand(B, -1, -1, -1)
-        #     )
-        #     x = torch.cat([x_i, x_j, rel_pos_features], dim=1)
-        # else:
-        #     x = torch.cat([x_i, x_j], dim=1)
-        x = torch.cat([x_i, x_j], dim=1)
+        pairwise_features = self._build_pair_features(x_i, x_j)
+        if self.rel_pos_emb is not None:
+            pos = torch.arange(L, device=x.device)
+            rel_dist = torch.abs(pos.unsqueeze(0) - pos.unsqueeze(1))
+            rel_dist = torch.clamp(rel_dist, max=self.max_rel_dist - 1)
+            rel_pos_features = self.rel_pos_emb(rel_dist)
+            rel_pos_features = rel_pos_features.permute(2, 0, 1).unsqueeze(0)
+            pairwise_features.append(rel_pos_features.expand(B, -1, -1, -1))
+        x = torch.cat(pairwise_features, dim=1)
 
-        # 6. Symmetric2d -> decoder -> Symmetric2d
+        # 6. Optional Symmetric2d -> decoder -> optional Symmetric2d
         x = self.symmetric2d(x)
-        if self.unet_enabled:
-            if self.decoder_skip_enabled:
-                x, decoder_skips = self.decoder_tower(x)
-                x = torch.cat([x] + decoder_skips, dim=1)
-            else:
-                x = self.decoder_tower(x)
-            x = self.decoder_head(x)
-        else:
-            x = self.decoder(x)  # Mar17: Sequential(tower, head)
+        x = self._apply_decoder(x)
         x = self.symmetric2d(x)
 
         # crop output
@@ -483,13 +512,13 @@ class EpiFoldModel(nn.Module):
             )
 
         # Encode
-        if self.unet_enabled:
+        if self.skip_connection_enabled:
             x, skip_features = self.seq_encoder(x)
         else:
             x = self.seq_encoder(x)
 
         # Pool/flatten + project
-        if self.unet_enabled:
+        if self.skip_connection_enabled:
             x = self.pool(x)
         else:
             x = x.flatten(1)
@@ -502,8 +531,8 @@ class EpiFoldModel(nn.Module):
         )
         x = self.transformer_tower(x)
 
-        # UNet fusion
-        if self.unet_enabled:
+        # Encoder skip fusion
+        if self.skip_connection_enabled:
             for proj, skip_feat in zip(self.skip_projections, skip_features):
                 x = x + proj(skip_feat, batch_size, n_chunks)
             x = x.permute(0, 2, 1)
@@ -526,15 +555,7 @@ class EpiFoldModel(nn.Module):
         # Skip symmetric2d for inter mode (matrix is not symmetric)
         if not self.inter_mode:
             x = self.symmetric2d(x)
-        if self.unet_enabled:
-            if self.decoder_skip_enabled:
-                x, decoder_skips = self.decoder_tower(x)
-                x = torch.cat([x] + decoder_skips, dim=1)
-            else:
-                x = self.decoder_tower(x)
-            x = self.decoder_head(x)
-        else:
-            x = self.decoder(x)
+        x = self._apply_decoder(x)
         if not self.inter_mode:
             x = self.symmetric2d(x)
 
@@ -601,7 +622,7 @@ class EpiFoldModel(nn.Module):
         # Cross-embedding: outer concatenation
         x_i = emb1.permute(0, 2, 1).unsqueeze(3).expand(B, D, n1, n2)
         x_j = emb2.permute(0, 2, 1).unsqueeze(2).expand(B, D, n1, n2)
-        feats = [x_i, x_j]
+        feats = self._build_pair_features(x_i, x_j)
         if self.inter_pairwise_interactions:
             feats.extend([x_i * x_j, torch.abs(x_i - x_j)])
 
