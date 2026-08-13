@@ -1,115 +1,174 @@
-# C.Origami Model Training & Evaluation
+# EpiFold vs C.Origami
 
-- **C.Origami code repo**: https://github.com/tanjimin/C.Origami
-- **C.Origami paper**: https://www.nature.com/articles/s41587-022-01612-8
+This benchmark trains three IMR-90 EpiFold models using the same DNA, ATAC-seq,
+CTCF ChIP-seq, chromosome split, and contact-map target definition as the
+released C.Origami model:
 
-## Data & Model Details
+1. **C.Origami-matched model:** `2,097,152`-bp input and `256 x 256` output.
+2. **8M context model:** `8,388,608`-bp input and full `1024 x 1024` output.
+3. **10M context model:** `10,485,760`-bp input and full `1280 x 1280` output.
 
-| Item | Description |
-| ------ | ------------- |
-| **Dataset** | Two Hi-C datasets |
-| **Cell lines** | IMR-90 and GM12878 (from Rao et al., 2014) |
-| **Input modality** | DNA Seq + ATAC-Seq + CTCF ChIP-seq |
-| **Input length** | 2MB (2_097_152 bp) |
-| **Output** | Predicted Hi-C contact map for the 2MB region (256 x 256) |
-| **Resolution** | ~8kb |
+The context models span exactly four or five matched windows. For direct
+comparison with C.Origami, crop the central `256 x 256` prediction; no
+interpolation is needed.
 
-## Environment Setup
+Run all commands from the repository root with
+`/gpfs/projects/p32700/conda_envs/epifold/bin/python` and `PYTHONPATH=src`.
 
-```bash
-mkdir -p tmp/corigami
-cd tmp/corigami
+## Exact C.Origami alignment
 
-mkdir data
-cd data
-wget "https://zenodo.org/records/7226561/files/corigami_data.tar.gz?download=1" -O "corigami_data.tar.gz"
-wget "https://zenodo.org/record/7226561/files/corigami_data_gm12878_add_on.tar.gz?download=1" -O "corigami_data_gm12878_add_on.tar.gz"
+C.Origami does not directly predict the native 10-kb cooler grid. For each
+`2^21`-bp region it:
 
-tar -xvzf corigami_data.tar.gz
-tar -xvzf corigami_data_gm12878_add_on.tar.gz
+1. reads 209 raw-count 10-kb bins;
+2. stores contacts as float16;
+3. resizes the `209 x 209` matrix to `256 x 256` with anti-aliasing;
+4. applies natural `log(count + 1)`.
 
-# download mcool files from 4DN data portal
-# IMR-90: https://data.4dnucleome.org/experiment-set-replicates/4DNES1ZEJNRU/
-# GM12878: https://data.4dnucleome.org/experiment-set-replicates/4DNES3JX38V5/
+EpiFold reproduces this with `--target_normalization corigami` and
+`--corigami_output_size`. Its model chunk is 8,192 bp, so `2^21 / 8192 = 256`
+without a target or prediction resize.
 
-wget https://4dn-open-data-public.s3.amazonaws.com/fourfront-webprod/wfoutput/b4939d95-4121-4f86-9cc8-29a34eb834ef/4DNFIJTOIGOI.mcool
-wget https://4dn-open-data-public.s3.amazonaws.com/fourfront-webprod/wfoutput/d6abea45-b0bb-4154-9854-1d3075b98097/4DNFIXP4QG5B.mcool
+The input channels also follow C.Origami:
 
+- DNA sequence;
+- ATAC-seq transformed with natural `log1p`;
+- untransformed CTCF log2-fold-change signal.
+
+The split uses chr10 for validation and chr15 for testing. All remaining
+chromosomes are available for training.
+
+## Model definitions
+
+| Model | Input | Output | Encoder blocks | Encoder RF | Decoder blocks | Decoder RF |
+|---|---:|---:|---:|---:|---:|---:|
+| Matched | 2,097,152 bp | `256 x 256` | 11 | 15,356 bp | 7 | 257 bins |
+| 8M context | 8,388,608 bp | `1024 x 1024` | 11 | 15,356 bp | 9 | 1,025 bins |
+| 10M context | 10,485,760 bp | `1280 x 1280` | 11 | 15,356 bp | 10 | 2,049 bins |
+
+Both configurations use the architecture selected in the Akita and Orca
+benchmarks: symmetric mean/absolute-difference pair features, relative-distance
+embeddings, and encoder skip connections. The encoder sees
+`8192 + 2 x 200 = 8592` bp per token, which is covered by its receptive field.
+
+## Required data
+
+```text
+tmp/corigami/data/4DNFIJTOIGOI.mcool
+tmp/corigami/data/corigami_data/model_weights/corigami_base.ckpt
+tmp/corigami/data/corigami_data/data/hg38/dna_sequence/
+tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/atac.bw
+tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw
 ```
 
-## Training & Evaluation
-
-Training and validation settings (as per the original paper):
-
-- validation chromosomes: chr10
-- test chromosomes: chr15
-
-1. Generate genomic intervals for evaluation
+The released resources can be downloaded with:
 
 ```bash
-python3 manuscript/src/preprocess.py --cool_file tmp/corigami/data/4DNFIJTOIGOI.mcool --output_dir tmp/corigami/IMR90_preprocessed --span_size 2_097_152 --resolution 5_000 --step_size 200_000
-cp tmp/corigami/IMR90_preprocessed/intervals.csv manuscript/benchmark/corigami/IMR90_intervals.csv
+mkdir -p tmp/corigami/data
+wget "https://zenodo.org/records/7226561/files/corigami_data.tar.gz?download=1" \
+  -O tmp/corigami/data/corigami_data.tar.gz
+tar -xzf tmp/corigami/data/corigami_data.tar.gz -C tmp/corigami/data
 ```
 
-2. Make predictions using the pre-trained C.Origami model
+The IMR-90 cooler is `4DNFIJTOIGOI.mcool`. Existing fixed chr15 benchmark
+coordinates and released C.Origami predictions are under `results/`.
+
+## Train the matched 2M model
 
 ```bash
-# CUDA_VISIBLE_DEVICES= corigami-predict --celltype imr90 --chr chr1 --start 500000 --model tmp/corigami/data/corigami_data/model_weights/corigami_base.ckpt --seq tmp/corigami/data/corigami_data/data/hg38/dna_sequence --ctcf tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw --atac tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/atac.bw
-
-grep "chr15" tmp/corigami/IMR90_preprocessed/intervals.csv
-grep "^chr15" tmp/corigami/IMR90_preprocessed/intervals.csv | while IFS=',' read -r chr start end _; do
-    echo "Predicting for ${chr}:${start}..."
-    CUDA_VISIBLE_DEVICES= corigami-predict --celltype imr90 --chr $chr --start $start --model tmp/corigami/data/corigami_data/model_weights/corigami_base.ckpt --seq tmp/corigami/data/corigami_data/data/hg38/dna_sequence --ctcf tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw --atac tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/atac.bw --out tmp/corigami/IMR90_chr15_predictions
-done
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+PYTHONPATH=src \
+/gpfs/projects/p32700/conda_envs/epifold/bin/python \
+-m epifold.training.train \
+  --cool_files tmp/corigami/data/4DNFIJTOIGOI.mcool \
+  --target_normalization corigami \
+  --corigami_output_size 256 \
+  --bw_files tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/atac.bw,tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw \
+  --bw_transforms log,none \
+  --window_size 2097152 \
+  --resolution 10000 \
+  --rc_prob 0.5 --shift_prob 1 --max_seq_shift 400 \
+  --val_chroms chr10 --test_chroms chr15 \
+  --random_samples_per_epoch 3000 \
+  --random_nan_threshold 0.01 \
+  --max_epochs 200 --patience 20 --learning_rate 0.0003 \
+  --batch_size 4 --num_workers 10 \
+  --devices 0 --precision 32-true --seed 42 \
+  --model_params manuscript/benchmark/corigami/epifold_config_2m.yaml \
+  --output_dir tmp/corigami/models/epifold_corigami_2m_imr90
 ```
 
-- `corigami_pred.ipynb` contains code for loading the predicted contact maps and saving them into a single numpy file for easier downstream analysis.
+## Train the 8M context model
 
-3. Train EpiFold on the same IMR-90 dataset and compare performance against C.Origami predictions on the test set (chr15).
-- use window size of 2.1MB, resolution of 5kb, output size 420x420
+This model learns the complete `1024 x 1024` target; there is no training-time
+crop. Its central C.Origami-matched region is `[384:640, 384:640]`.
 
 ```bash
-PYTHONPATH=src python -m epifold.training.train \
-    --cool_files tmp/corigami/data/4DNFIJTOIGOI.mcool \
-    --target_normalization log2 \
-    --bw_files tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/atac.bw,tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw \
-    --val_chroms chr10 --test_chroms chr15 \
-    --window_size 2_100_000 --resolution 5_000 \
-    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 400 \
-    --batch_size 2 \
-    --max_epochs 200 --patience 20 --learning_rate 0.0003 \
-    --random_samples_per_epoch 3000 \
-    --model_params manuscript/benchmark/corigami/epifold_config.yaml \
-    --output_dir tmp/corigami/EpiFold_IMR90 \
-    --pearson_loss_weight 1
-
-srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:h100:1 -c 16 --mem 120G \
-    -J corigami_epifold_10M \
-    env PYTHONPATH=src python -m epifold.training.train \
-        --cool_files tmp/corigami/data/4DNFIJTOIGOI.mcool \
-        --target_normalization log2 \
-        --bw_files manuscript/data/IMR90/ATAC_ENCFF282RNO.bigWig,manuscript/data/IMR90/CTCF_ENCFF256DUS.bigWig,manuscript/data/IMR90/H3K27ac_ENCFF663RRL.bigWig,manuscript/data/IMR90/H3K27me3_ENCFF366BVS.bigWig,manuscript/data/IMR90/H3K36me3_ENCFF519FHW.bigWig,manuscript/data/IMR90/H3K4me1_ENCFF221MJG.bigWig,manuscript/data/IMR90/H3K4me3_ENCFF721URL.bigWig,manuscript/data/IMR90/H3K9me3_ENCFF224YHG.bigWig \
-        --val_chroms chr10 --test_chroms chr15 \
-        --window_size 10_000_000 --resolution 10_000 \
-        --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
-        --batch_size 1 \
-        --accumulate_grad_batches 2 \
-        --max_epochs 200 --patience 20 --learning_rate 0.0003 \
-        --random_samples_per_epoch 3000 \
-        --model_params manuscript/benchmark/corigami/epifold_config.yaml \
-        --output_dir tmp/corigami/EpiFold_IMR90_10M \
-        --pearson_loss_weight 0
-
-PYTHONPATH=src python -m epifold.training.train \
-    --cool_files tmp/corigami/data/4DNFIJTOIGOI.mcool \
-    --target_normalization log2 \
-    --val_chroms chr10 --test_chroms chr15 \
-    --window_size 2_100_000 --resolution 5_000 \
-    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 400 \
-    --batch_size 2 \
-    --max_epochs 200 --patience 20 --learning_rate 0.0003 \
-    --random_samples_per_epoch 3000 \
-    --model_params manuscript/benchmark/corigami/epifold_config.yaml \
-    --output_dir tmp/corigami/EpiFold_IMR90_Seq_Only \
-    --pearson_loss_weight 1
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+PYTHONPATH=src \
+/gpfs/projects/p32700/conda_envs/epifold/bin/python \
+-m epifold.training.train \
+  --cool_files tmp/corigami/data/4DNFIJTOIGOI.mcool \
+  --target_normalization corigami \
+  --corigami_output_size 1024 \
+  --bw_files tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/atac.bw,tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw \
+  --bw_transforms log,none \
+  --window_size 8388608 \
+  --resolution 10000 \
+  --rc_prob 0.5 --shift_prob 1 --max_seq_shift 400 \
+  --val_chroms chr10 --test_chroms chr15 \
+  --random_samples_per_epoch 3000 \
+  --random_nan_threshold 0.01 \
+  --max_epochs 200 --patience 20 --learning_rate 0.0003 \
+  --batch_size 1 --num_workers 8 \
+  --devices 0,1 --precision bf16-mixed --seed 42 \
+  --model_params manuscript/benchmark/corigami/epifold_config_8m.yaml \
+  --output_dir tmp/corigami/models/epifold_corigami_8m_imr90
 ```
+
+## Train the long-context 10M model
+
+This model learns the complete `1280 x 1280` target; there is no training-time
+crop.
+
+```bash
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+PYTHONPATH=src \
+/gpfs/projects/p32700/conda_envs/epifold/bin/python \
+-m epifold.training.train \
+  --cool_files tmp/corigami/data/4DNFIJTOIGOI.mcool \
+  --target_normalization corigami \
+  --corigami_output_size 1280 \
+  --bw_files tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/atac.bw,tmp/corigami/data/corigami_data/data/hg38/imr90/genomic_features/ctcf_log2fc.bw \
+  --bw_transforms log,none \
+  --window_size 10485760 \
+  --resolution 10000 \
+  --rc_prob 0.5 --shift_prob 1 --max_seq_shift 400 \
+  --val_chroms chr10 --test_chroms chr15 \
+  --random_samples_per_epoch 3000 \
+  --random_nan_threshold 0.01 \
+  --max_epochs 200 --patience 20 --learning_rate 0.0003 \
+  --batch_size 1 --num_workers 8 \
+  --devices 0,1 --precision bf16-mixed --seed 42 \
+  --model_params manuscript/benchmark/corigami/epifold_config_10m.yaml \
+  --output_dir tmp/corigami/models/epifold_corigami_10m_imr90
+```
+
+## Evaluation contract
+
+Use the 326 fixed chr15 intervals represented by the released C.Origami
+predictions. Evaluate both methods against the same C.Origami-normalized
+`256 x 256` target:
+
+- matched EpiFold: use the full prediction;
+- 8M EpiFold: use `[384:640, 384:640]`;
+- 10M EpiFold: use `[512:768, 512:768]`;
+- C.Origami: use the released full prediction;
+- Pearson and MSE: natural-log contact space;
+- HiCRep SCC and insulation: linear contacts obtained with
+  `clip(expm1(log_contacts), 0, None)`.
+
+Also report each context model on its complete target separately.
+The files currently under `results/epifold_pred/` were generated by older 5-kb
+and 10-kb workflows with incompatible target normalization and resizing; do not
+mix them with predictions from these models.

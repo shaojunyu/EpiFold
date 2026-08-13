@@ -30,8 +30,8 @@ warnings.filterwarnings("ignore")
 
 # --- Configuration ---
 CELL_TYPE = "HFFc6"
-TMP_BASE = os.path.join(PROJ_DIR, "tmp", "multi-scale")
-PRED_DIR = os.path.join(SCRIPT_DIR, "results", "predictions")
+MODEL_BASE = os.path.join(PROJ_DIR, "tmp", "multi-scale", "models", "v2")
+PRED_DIR = os.path.join(SCRIPT_DIR, "results", "v2", "predictions")
 os.makedirs(PRED_DIR, exist_ok=True)
 
 SCALE_CONFIGS = {
@@ -129,7 +129,7 @@ def main():
     # Predict for each scale
     for scale_name in ["2M", "4M", "8M", "10M"]:
         cfg = SCALE_CONFIGS[scale_name]
-        run_dir = os.path.join(TMP_BASE, f"HFFc6_{scale_name}")
+        run_dir = os.path.join(MODEL_BASE, f"epifold_hffc6_{scale_name.lower()}")
         ckpt = get_best_checkpoint(run_dir)
 
         if ckpt is None:

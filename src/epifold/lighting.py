@@ -87,9 +87,7 @@ class EpiFoldLightning(pl.LightningModule):
                 f"got {tuple(target.shape)}"
             )
         patch_size = int(self.train_params.get("hotspot_patch_size", 5))
-        background_size = int(
-            self.train_params.get("hotspot_background_size", 11)
-        )
+        background_size = int(self.train_params.get("hotspot_background_size", 11))
         if patch_size < 3 or patch_size % 2 == 0:
             raise ValueError("hotspot_patch_size must be an odd integer >= 3")
         if background_size <= patch_size or background_size % 2 == 0:
@@ -109,9 +107,7 @@ class EpiFoldLightning(pl.LightningModule):
         unfolded = F.unfold(flat, kernel_size=background_size)
         valid_h = height - background_size + 1
         valid_w = width - background_size + 1
-        patches = unfolded.reshape(
-            batch * tasks, background_size, background_size, -1
-        )
+        patches = unfolded.reshape(batch * tasks, background_size, background_size, -1)
         offset = (background_size - patch_size) // 2
         stop = offset + patch_size
         center = patches[:, offset:stop, offset:stop, :]
@@ -205,25 +201,31 @@ class EpiFoldLightning(pl.LightningModule):
         pearson_weight = self.train_params.get("pearson_loss_weight", 0.0)
         if pearson_weight > 0:
             # Flatten representations
-            y_flat = y.flatten(start_dim=2)
-            y_hat_flat = y_hat.flatten(start_dim=2)
+            y_flat = y.float().flatten(start_dim=2)
+            y_hat_flat = y_hat.float().flatten(start_dim=2)
 
             # 2. Pearson Loss
             pearson = pearson_corrcoef(y_hat_flat.reshape(-1), y_flat.reshape(-1))
 
             # Loss = 1 - pearson to encourage high correlation
             pearson_loss = 1.0 - pearson
-            if not torch.isnan(pearson_loss):
-                total_loss = total_loss + pearson_weight * pearson_loss
-                self.log(
-                    f"{prefix}_pearson_loss",
-                    pearson_loss,
-                    on_step=(prefix == "train"),
-                    on_epoch=True,
-                    prog_bar=False,
-                    logger=True,
-                    sync_dist=True,
-                )
+            pearson_loss = torch.nan_to_num(
+                pearson_loss,
+                nan=0.0,
+                posinf=0.0,
+                neginf=0.0,
+            )
+            # if not torch.isnan(pearson_loss):
+            total_loss = total_loss + pearson_weight * pearson_loss
+            self.log(
+                f"{prefix}_pearson_loss",
+                pearson_loss,
+                on_step=(prefix == "train"),
+                on_epoch=True,
+                prog_bar=False,
+                logger=True,
+                sync_dist=True,
+            )
         hotspot_weight = self.train_params.get("hotspot_loss_weight", 0.0)
         if hotspot_weight > 0:
             target_flat = y.detach().float().flatten(start_dim=2)

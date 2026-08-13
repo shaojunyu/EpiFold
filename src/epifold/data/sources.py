@@ -32,7 +32,12 @@ import pandas as pd
 import pyranges as pr
 
 from epifold.data.cnv_utils import get_cnv_track, load_cnv_segments
-from epifold.data.normalization import normalize_akita, normalize_log2, normalize_orca
+from epifold.data.normalization import (
+    normalize_akita,
+    normalize_corigami,
+    normalize_log2,
+    normalize_orca,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -399,7 +404,7 @@ class CoolFeatureSource(GenomicFeatureSource):
     resolution : int, optional
         Bin resolution (required for ``.mcool``).
     normalization : str
-        ``'log2'``, ``'akita'``, or ``'orca'``.
+        ``'log2'``, ``'akita'``, ``'orca'``, or ``'corigami'``.
     balance : bool
         Use ICE-balanced matrix for ``log2`` normalization (default ``False``).
     akita_clip : float or None
@@ -408,13 +413,15 @@ class CoolFeatureSource(GenomicFeatureSource):
         Pre-computed expected-values ``.npy`` for Orca pipeline.
     orca_downsample_to : int, optional
         Block-average target dimension for Orca.
+    corigami_output_size : int, optional
+        Resized square target dimension for C.Origami preprocessing.
     crop_size : int
         Bins to crop from each matrix edge (default ``0``).
     min_clip, max_clip : float, optional
         Value clipping bounds applied after normalization.
     """
 
-    VALID_NORMALIZATIONS = ("log2", "akita", "orca")
+    VALID_NORMALIZATIONS = ("log2", "akita", "orca", "corigami")
 
     def __init__(
         self,
@@ -425,6 +432,7 @@ class CoolFeatureSource(GenomicFeatureSource):
         akita_clip: Optional[float] = 2.0,
         orca_expected_npy: Optional[Union[str, list[str]]] = None,
         orca_downsample_to: Optional[int] = None,
+        corigami_output_size: Optional[int] = None,
         crop_size: int = 0,
         min_clip: Optional[float] = None,
         max_clip: Optional[float] = None,
@@ -442,11 +450,17 @@ class CoolFeatureSource(GenomicFeatureSource):
             raise ValueError(
                 "orca_expected_npy must be specified when normalization='orca'"
             )
+        if normalization == "corigami" and corigami_output_size is None:
+            raise ValueError(
+                "corigami_output_size must be specified when "
+                "normalization='corigami'"
+            )
 
         self.normalization = normalization
         self.balance = balance
         self.akita_clip = akita_clip
         self.orca_downsample_to = orca_downsample_to
+        self.corigami_output_size = corigami_output_size
         self.crop_size = crop_size
         self.min_clip = min_clip
         self.max_clip = max_clip
@@ -518,6 +532,13 @@ class CoolFeatureSource(GenomicFeatureSource):
                     region,
                     expected_npy=self._orca_expected[i],
                     downsample_to=self.orca_downsample_to,
+                )
+            elif self.normalization == "corigami":
+                assert self.corigami_output_size is not None
+                matrix = normalize_corigami(
+                    clr,
+                    region,
+                    output_size=self.corigami_output_size,
                 )
             dat.append(matrix)
 

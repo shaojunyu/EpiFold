@@ -1,0 +1,43 @@
+# 2-Mb / 10-kb model: 200 x 200 output and 257-bin decoder RF.
+chunk_size: 10000
+embedding_dim: 96
+rel_pos_dim: 32
+overlap_size: 200
+pair_feature_mode: mean_absdiff
+use_symmetric2d: false
+encoder_params:
+    n_blocks: 11
+    stem_kernel_size: 11
+    stem_channels: 128
+    channel_init: 96
+    kernel_size: 3
+    norm: true
+    pool_func: max
+    pool_size: 2
+    residual: true
+    act_func: gelu
+    order: ACNDR
+    skip_layers: [6, 8, 10]
+    skip_act_func: gelu
+transformer_params:
+    n_blocks: 4
+    n_heads: 8
+    n_pos_features: 32
+    key_len: 32
+    value_len: 32
+    pos_dropout: 0.01
+    attn_dropout: 0.05
+    ff_dropout: 0.05
+decoder_params:
+    n_blocks: 7
+    stem_channels: 128
+    stem_kernel_size: 3
+    channel_init: 96
+    bottleneck: true
+    kernel_size: 3
+    dilation_mult: 2
+    norm: true
+    residual: true
+    dropout: 0.1
+    act_func: gelu
+    order: ACNDR

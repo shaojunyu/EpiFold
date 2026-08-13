@@ -67,6 +67,9 @@ class ChromatinInteractionDataset(Dataset):
         Maximum shift in bp (default ``0``).
     random_samples_per_epoch, random_window_bins : int, optional
         Required for random-interval mode.
+    random_window_bp : int, optional
+        Exact random-window length in base pairs. If omitted, derive it from
+        ``random_window_bins * resolution``.
     random_nan_ratio_threshold : float, optional
         Reject random windows whose diagonal NaN fraction exceeds this.
     random_max_retries : int
@@ -87,6 +90,7 @@ class ChromatinInteractionDataset(Dataset):
         # ---- random-interval mode ----
         random_samples_per_epoch: Optional[int] = None,
         random_window_bins: Optional[int] = None,
+        random_window_bp: Optional[int] = None,
         random_nan_ratio_threshold: Optional[float] = None,
         random_max_retries: int = 1000,
         use_chroms: Optional[list[str]] = None,
@@ -133,7 +137,11 @@ class ChromatinInteractionDataset(Dataset):
         if self.random_mode:
             self.random_window_bins = int(self.random_window_bins)  # type: ignore
             self.random_samples_per_epoch = int(self.random_samples_per_epoch)  # type: ignore
-            self.random_window_bp = self.random_window_bins * self.resolution
+            self.random_window_bp = (
+                int(random_window_bp)
+                if random_window_bp is not None
+                else self.random_window_bins * self.resolution
+            )
             self.random_bin_df = self.target_source.coolers[0].bins()[:]
             # Normalise cooler chrom names to internal "chr" convention
             self.random_bin_df["chrom"] = self.random_bin_df["chrom"].map(

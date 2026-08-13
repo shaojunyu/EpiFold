@@ -102,14 +102,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=0.01,
         help="NaN-ratio threshold for random sampling.",
     )
-
     # ---- target ----
     target = p.add_argument_group("Target processing")
     target.add_argument(
         "--target_normalization",
         type=str,
         default="log2",
-        choices=["log2", "akita", "orca"],
+        choices=["log2", "akita", "orca", "corigami"],
         help="Contact-matrix normalization.",
     )
     target.add_argument(
@@ -123,6 +122,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="Downsample Orca target to this dimension.",
+    )
+    target.add_argument(
+        "--corigami_output_size",
+        type=int,
+        default=None,
+        help="Resize a C.Origami target to this square output dimension.",
     )
     target.add_argument(
         "--target_crop_size",

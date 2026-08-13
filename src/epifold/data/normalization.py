@@ -1,7 +1,7 @@
 """
 Normalization methods for chromatin interaction (Hi-C / HiChIP / Micro-C) matrices.
 
-Three presets are provided:
+Four presets are provided:
 
 log2
     Simple ``log2(balanced + 1)`` transformation.  Suitable for general use.
@@ -22,6 +22,11 @@ orca
     Reference: Zhou, "Sequence-based modeling of three-dimensional genome
     architecture from kilobase to chromosome scale", *Nature Genetics* 54,
     725–734 (2022).  https://doi.org/10.1038/s41588-022-01065-4
+
+corigami
+    C.Origami preprocessing: raw 10-kb contacts are quantised to
+    float16, resized to the requested output grid, and transformed with
+    natural ``log(count + 1)``.
 """
 
 from typing import Optional, Union
@@ -68,6 +73,42 @@ def normalize_log2(
     """
     matrix = clr.matrix(balance=balance).fetch(region)
     return np.log2(matrix + 1)
+
+
+def normalize_corigami(
+    clr: cooler.Cooler,
+    region: Union[str, tuple],
+    output_size: int,
+) -> np.ndarray:
+    """Reproduce the contact-map target used by C.Origami.
+
+    C.Origami extracts ``floor(window_bp / 10 kb)`` raw contact bins,
+    stores chromosome diagonals as float16, resizes the square matrix to the
+    model-output grid, and finally applies natural ``log1p``.
+    """
+    if output_size <= 0:
+        raise ValueError("C.Origami output_size must be positive.")
+
+    from cooler.util import parse_region
+    from skimage.transform import resize
+
+    _, start, end = parse_region(region, clr.chromsizes)
+    if start is None or end is None:
+        raise ValueError(
+            f"C.Origami normalization requires a bounded region: {region}"
+        )
+
+    native_bins = int((end - start) // clr.binsize)
+    if native_bins <= 0:
+        raise ValueError(
+            f"Region is shorter than one {clr.binsize}-bp bin: {region}"
+        )
+
+    matrix = clr.matrix(balance=False).fetch(region)
+    matrix = matrix[:native_bins, :native_bins]
+    matrix = np.nan_to_num(matrix.astype(np.float16))
+    matrix = resize(matrix, (output_size, output_size), anti_aliasing=True)
+    return np.log1p(matrix)
 
 
 def normalize_akita(

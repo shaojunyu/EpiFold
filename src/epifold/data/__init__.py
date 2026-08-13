@@ -25,6 +25,7 @@ This package provides:
   - :func:`normalize_log2` — simple log2(x + 1)
   - :func:`normalize_akita` — local observed/expected (Fudenberg et al. 2020)
   - :func:`normalize_orca` — global observed/expected (Zhou 2022)
+  - :func:`normalize_corigami` — released C.Origami target preprocessing
 
 - CNV utilities:
   - :func:`load_cnv_segments` — load ASCAT CNV segment files
@@ -41,7 +42,12 @@ from epifold.data.sources import (
     InterCoolFeatureSource,
 )
 from epifold.data.dataset import ChromatinInteractionDataset, InterChromDataset
-from epifold.data.normalization import normalize_log2, normalize_akita, normalize_orca
+from epifold.data.normalization import (
+    normalize_log2,
+    normalize_akita,
+    normalize_orca,
+    normalize_corigami,
+)
 from epifold.data.cnv_utils import load_cnv_segments, get_cnv_track
 
 __all__ = [
@@ -60,6 +66,7 @@ __all__ = [
     "normalize_log2",
     "normalize_akita",
     "normalize_orca",
+    "normalize_corigami",
     # CNV utilities
     "load_cnv_segments",
     "get_cnv_track",

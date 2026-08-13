@@ -101,6 +101,7 @@ def build_target_source(args: Namespace) -> CoolFeatureSource:
         akita_clip=args.akita_clip,
         orca_expected_npy=args.orca_expected_npy,
         orca_downsample_to=args.orca_downsample_to,
+        corigami_output_size=args.corigami_output_size,
         crop_size=args.target_crop_size,
         min_clip=args.target_min_clip,
         max_clip=args.target_max_clip,
@@ -220,6 +221,7 @@ def build_datasets(
             max_seq_shift=args.max_seq_shift,
             random_samples_per_epoch=args.random_samples_per_epoch,
             random_window_bins=random_window_bins,
+            random_window_bp=args.window_size,
             random_nan_ratio_threshold=args.random_nan_threshold,
             use_chroms=train_chroms,
             verbose=args.verbose,
@@ -233,6 +235,7 @@ def build_datasets(
                 args.random_samples_per_epoch * 0.2
             ),  # 20% validation
             random_window_bins=random_window_bins,
+            random_window_bp=args.window_size,
             random_nan_ratio_threshold=args.random_nan_threshold,
             use_chroms=val_chroms,
             verbose=args.verbose,
@@ -246,6 +249,7 @@ def build_datasets(
                 args.random_samples_per_epoch * 0.2
             ),  # 20% test
             random_window_bins=random_window_bins,
+            random_window_bp=args.window_size,
             random_nan_ratio_threshold=args.random_nan_threshold,
             use_chroms=test_chroms,
             verbose=args.verbose,
@@ -342,6 +346,7 @@ def build_model(
         akita_clip=args.akita_clip,
         orca_expected_npy=args.orca_expected_npy,
         orca_downsample_to=args.orca_downsample_to,
+        corigami_output_size=args.corigami_output_size,
         orca_aux_bed_file=args.orca_aux_bed_file,
         orca_aux_features_file=args.orca_aux_features_file,
         augmentation=dict(

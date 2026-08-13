@@ -30,9 +30,9 @@ warnings.filterwarnings("ignore")
 
 # --- Configuration ---
 CELL_TYPE = "HFFc6"
-TMP_BASE = os.path.join(PROJ_DIR, "tmp", "multi-scale")
-PRED_DIR = os.path.join(SCRIPT_DIR, "results", "predictions")
-RESULTS_DIR = os.path.join(SCRIPT_DIR, "results")
+MODEL_BASE = os.path.join(PROJ_DIR, "tmp", "multi-scale", "models", "v2")
+PRED_DIR = os.path.join(SCRIPT_DIR, "results", "v2", "predictions")
+RESULTS_DIR = os.path.join(SCRIPT_DIR, "results", "v2")
 os.makedirs(RESULTS_DIR, exist_ok=True)
 
 SCALE_CONFIGS = {
@@ -691,7 +691,10 @@ print("7. Training curves")
 print(f"{'='*60}")
 
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5))
-dirs = {s: os.path.join(TMP_BASE, f"HFFc6_{s}") for s in SCALE_ORDER}
+dirs = {
+    s: os.path.join(MODEL_BASE, f"epifold_hffc6_{s.lower()}")
+    for s in SCALE_ORDER
+}
 
 for scale_name in SCALE_ORDER:
     run_dir = dirs[scale_name]

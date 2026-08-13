@@ -3,6 +3,7 @@ torch==2.6.0
 tensorboard
 cooltools
 pyranges
+scikit-image
 # numpy
 # pandas
 # genomepy

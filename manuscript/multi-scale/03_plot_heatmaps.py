@@ -26,8 +26,9 @@ from epifold.metrics import calculate_scc
 
 warnings.filterwarnings("ignore")
 
-TMP_BASE = os.path.join(PROJ_DIR, "tmp", "multi-scale")
-RESULTS_DIR = os.path.join(SCRIPT_DIR, "results")
+MODEL_BASE = os.path.join(PROJ_DIR, "tmp", "multi-scale", "models", "v2")
+RESULTS_DIR = os.path.join(SCRIPT_DIR, "results", "v2")
+os.makedirs(RESULTS_DIR, exist_ok=True)
 
 SCALES = {
     "2M":  {"window": 2000000,  "half": 1000000,  "label": "2Mb (10kb)",  "batch": 4},
@@ -70,7 +71,7 @@ def load_ds(run_dir, df):
 def main():
     results = {}
     for scale_name, cfg in SCALES.items():
-        run_dir = os.path.join(TMP_BASE, f"HFFc6_{scale_name}")
+        run_dir = os.path.join(MODEL_BASE, f"epifold_hffc6_{scale_name.lower()}")
         ckpt = get_best_checkpoint(run_dir)
         if ckpt is None:
             print(f"  {scale_name}: no checkpoint")
