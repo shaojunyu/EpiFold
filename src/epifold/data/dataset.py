@@ -80,23 +80,22 @@ class ChromatinInteractionDataset(Dataset):
 
     def __init__(
         self,
-        intervals: pd.DataFrame,
-        # hic or hichip data
-        cool_file: str,
-        resolution: int,
-        balance: bool = False,
-        # ignore the first n diagonals
-        ignore_n_diags: int = 0,
-        # genome information
-        genome: str = "hg38",
-        # optional epigenomic data
-        bigwig_files: Optional[Union[str, List[str]]] = None,
-        bigwig_transforms: Optional[Union[str, List[str]]] = None,
-        bigwig_signal_max_clip: Optional[Union[float, List[float]]] = None,
-        # data augmentation
-        rc: bool = False,  # reverse complement
-        max_seq_shift: int = 0,  # max shift of input DNA seq
-        seed: int = 0,  # random seed for data augmentation
+        intervals: Optional[pd.DataFrame],
+        input_sources: Sequence[GenomicFeatureSource],
+        target_source: CoolFeatureSource,
+        # ---- stochastic augmentation ----
+        rc_prob: float = 0.0,
+        shift_prob: float = 0.0,
+        max_seq_shift: int = 0,
+        # ---- random-interval mode ----
+        random_samples_per_epoch: Optional[int] = None,
+        random_window_bins: Optional[int] = None,
+        random_window_bp: Optional[int] = None,
+        random_nan_ratio_threshold: Optional[float] = None,
+        random_max_retries: int = 1000,
+        use_chroms: Optional[list[str]] = None,
+        verbose: bool = False,
+        dataset_name: str = "dataset",
     ):
         super().__init__()
 
@@ -114,13 +113,19 @@ class ChromatinInteractionDataset(Dataset):
 
         # ---- store parameters ----
         self.intervals = intervals
-        self.cool_file = cool_file
-        self.ignore_n_diags = ignore_n_diags
-        self.resolution = resolution
-        self.balance = balance
-        self.genome = genome
-        self.bigwig_files = bigwig_files
-        self.bigwig_signal_max_clip = bigwig_signal_max_clip
+        self.input_sources = list(input_sources)
+        self.target_source = target_source
+        self.resolution = target_source.resolution
+        self.rc_prob = rc_prob
+        self.shift_prob = shift_prob
+        self.max_seq_shift = max_seq_shift
+        self.random_samples_per_epoch = random_samples_per_epoch
+        self.random_window_bins = random_window_bins
+        self.random_nan_ratio_threshold = random_nan_ratio_threshold
+        self.random_max_retries = random_max_retries
+        self.use_chroms = use_chroms
+        self.verbose = verbose
+        self.dataset_name = dataset_name
 
         # Whether in prediction mode (return input only, no label)
         self.prediction_mode = False
@@ -206,118 +211,145 @@ class ChromatinInteractionDataset(Dataset):
                 return f"chr{chrom}"
             return chrom
         else:
-            self.bigwig_transforms = None
+            # Cooler uses bare names — strip 'chr' if present
+            if chrom.startswith("chr"):
+                return chrom[3:]
+            return chrom
 
-        self.augment(rc, max_seq_shift, seed)
+    # ------------------------------------------------------------------
+    # Random sampling
+    # ------------------------------------------------------------------
 
-    def fetch_region(self, region: str) -> np.ndarray:
-        """Fetch chromatin contact data at a region"""
-        mat = self.cool.matrix(balance=self.balance).fetch(region)
+    def _sample_random_interval(self) -> tuple[str, int, int]:
+        """Sample a random genomic interval.
 
-        # Replace NaN values with zero, previous step may introduce NaNs when using balance
-        # or when the region is not present in the cooler file.
-        mat = np.nan_to_num(mat, copy=False, nan=0)
+        Returns chromosome in internal 'chr'-prefixed convention.
+        """
+        rng = np.random.default_rng()
+        # Match the validity check to balanced-target normalizations such as
+        # Akita. Raw counts contain no balancing NaNs, which would make
+        # random_nan_ratio_threshold ineffective.
+        use_balanced = (
+            self.target_source.normalization == "akita" or self.target_source.balance
+        )
+        matrix_fetcher = self.target_source.coolers[0].matrix(balance=use_balanced)
 
-        if not self.balance:
-            # log transform
-            mat = np.log2(mat + 1)
-        if self.ignore_n_diags > 0:
-            # ignore the first n diagonals
-            mat = np.triu(mat, k=self.ignore_n_diags)
-            mat = mat + mat.T
+        for _ in range(self.random_max_retries):
+            row = self.random_bin_df.iloc[int(rng.integers(0, len(self.random_bin_df)))]
+            chrom = str(row["chrom"])  # internal "chr" convention
+            start = int(row["start"])
+            end = start + self.random_window_bp
 
-        # maximum clip at a certain quantile
-        # mat = np.clip(mat, a_min=0, a_max=self.max_hic_clip)
-        # quantile = np.quantile(mat, self.max_hic_clip_quantile)
-        # if quantile > 0:
-        #     mat = np.clip(mat, a_min=0, a_max=quantile)
+            chrom_len = HG38_CHROM_SIZES[chrom]
+            if end > chrom_len:
+                continue
 
-        # # scale to [0, 1]
-        # mat = (mat - mat.min()) / (mat.max() - mat.min())
-        return mat
+            # Convert to cooler convention at the fetch boundary
+            cool_chrom = self._to_cool_chrom(chrom)
+            mat = matrix_fetcher.fetch((cool_chrom, start, end))
+            diag = np.diag(mat)
+            nan_ratio = float(np.isnan(diag).sum() / len(diag))
 
-    def __len__(self):
+            if (
+                self.random_nan_ratio_threshold is None
+                or nan_ratio <= self.random_nan_ratio_threshold
+            ):
+                return chrom, start, end
+
+        raise RuntimeError(
+            f"Failed to sample a valid random interval after "
+            f"{self.random_max_retries} retries "
+            f"(threshold={self.random_nan_ratio_threshold})."
+        )
+
+    # ------------------------------------------------------------------
+    # Stochastic augmentation
+    # ------------------------------------------------------------------
+
+    def _apply_stochastic_augmentation(self, chrom: str, start: int, end: int) -> dict:
+        """Apply random RC and/or shift. *chrom* is in internal 'chr' convention."""
+        apply_rc = (self.rc_prob > 0) and (np.random.random() < self.rc_prob)
+        shift = 0
+
+        if self.shift_prob > 0 and self.max_seq_shift > 0:
+            if np.random.random() < self.shift_prob:
+                shift = np.random.randint(-self.max_seq_shift, self.max_seq_shift + 1)
+                chrom_size = HG38_CHROM_SIZES.get(chrom)
+                if chrom_size is not None:
+                    shift = max(shift, -start)
+                    shift = min(shift, chrom_size - end)
+                shift = int(shift)
+
+        return {
+            "new_start": start + shift,
+            "new_end": end + shift,
+            "apply_rc": apply_rc,
+            "shift": shift,
+        }
+
+    # ------------------------------------------------------------------
+    # Input construction
+    # ------------------------------------------------------------------
+
+    def _build_input(
+        self, chrom: str, new_start: int, new_end: int, apply_rc: bool
+    ) -> torch.Tensor:
+        """Concatenate all input sources into a single ``(C, L)`` tensor.
+
+        Each source's ``fetch(rc=apply_rc)`` is called; the source itself
+        decides how to handle the RC augmentation (base complementing for
+        DNA, length-axis flip for signal tracks, etc.).
+        """
+        channels = [
+            src.fetch(chrom, new_start, new_end, rc=apply_rc)
+            for src in self.input_sources
+        ]
+        combined = np.concatenate(channels, axis=0)  # (C_total, L)
+        return torch.tensor(combined, dtype=torch.float32)
+
+    def _fetch_target(
+        self, cool_chrom: str, start: int, end: int, apply_rc: bool
+    ) -> torch.Tensor:
+        """Fetch, normalise, clip, and optionally RC the contact-matrix target."""
+        label_np = self.target_source.fetch(cool_chrom, start, end, rc=apply_rc)
+        return torch.tensor(label_np, dtype=torch.float32)
+
+    # ------------------------------------------------------------------
+    # Dataset interface
+    # ------------------------------------------------------------------
+
+    def __len__(self) -> int:
+        if self.random_mode:
+            return int(self.random_samples_per_epoch)  # type: ignore[arg-type]
+        assert self.intervals is not None
         return len(self.intervals)
 
-    def augment(self, rc: bool, max_seq_shift: int, seed: int):
-        """generate augmentation config"""
-        multipliers = get_multipliers(rc, max_seq_shift)
-        # set seed
-        np.random.seed(seed)
-        augmentation = []
-        for i in range(len(self.intervals)):
-            chrom, start, end = self.intervals.iloc[i].values[0:3]
-            # 随机选择一个multiplier
-            aug_idx = np.random.randint(np.prod(multipliers))
-            aug_config = split_idx(aug_idx, multipliers)
-            # aug_config is a list of 2 int, [rc, seq_shift]
-            rc, seq_shift = aug_config
-            # 将范围从[0, max_seq_shift]转换为[-max_shift, max_shift]
-            seq_shift = seq_shift - max_seq_shift
+    def __getitem__(self, idx: int):
+        # ---- 1. Resolve original coordinates (internal "chr" convention) ----
+        if self.random_mode:
+            chrom, start, end = self._sample_random_interval()
+        else:
+            assert self.intervals is not None
+            interval = self.intervals.iloc[idx]
+            chrom = str(interval.chrom)  # already in internal "chr" convention
+            start = int(interval.start)
+            end = int(interval.end)
 
-            new_start = start + seq_shift
-            new_end = end + seq_shift
-            # df = pd.DataFrame({"chrom": [chrom], "start": [new_start], "end": [new_end]})
-            # df = grelu.data.preprocess.filter_chrom_ends(df, self.genome)
-            # if len(df) == 0:
-            #     new_start = start
-            #     new_end = end
-            if new_start < 0:
-                new_start = start
-                new_end = end
-            augmentation.append([rc, seq_shift, new_start, new_end])
+        # ---- 2. Stochastic augmentation ----
+        aug = self._apply_stochastic_augmentation(chrom, start, end)
+        new_start = aug["new_start"]
+        new_end = aug["new_end"]
+        apply_rc = aug["apply_rc"]
 
-        self.augmentation = pd.DataFrame(
-            augmentation, columns=["rc", "seq_shift", "new_start", "new_end"]
-        )
+        if self.verbose:
+            v_logger = logging.getLogger("dataset_verbose")
+            msg = f"[{self.dataset_name.upper()}] {chrom}:{start}-{end}"
+            if apply_rc or new_start != start:
+                msg += f" -> {chrom}:{new_start}-{new_end} (rc={apply_rc}, shift={aug['shift']})"
+            v_logger.info(msg)
 
-    def __getitem__(self, idx):
-        # seq is a pandas DataFrame with columns: chrom, start, end
-        # only one row
-        df = self.intervals.iloc[[idx]]
-        chrom = df.chrom.values[0]
-        start = df.start.values[0]
-        end = df.end.values[0]
-        region = "{}:{}-{}".format(chrom, start, end)
-
-        # augmentation config
-        aug = self.augmentation.iloc[idx]
-        rc = aug.rc
-        new_start = aug.new_start
-        new_end = aug.new_end
-
-        # print(region, rc)
-        seq = grelu.sequence.format.convert_input_type(
-            pd.DataFrame({"chrom": [chrom], "start": [new_start], "end": [new_end]}),
-            "indices",
-            genome=self.genome,
-        )
-        # apply reverse complement
-        if rc:
-            seq = grelu.sequence.utils.reverse_complement(seq, input_type="indices")
-
-        # One-hot encode
-        seq = grelu.sequence.format.indices_to_one_hot(seq)[0]
-
-        # label uses old regions
-        label = torch.tensor(self.fetch_region(region), dtype=torch.float32)
-
-        if self.bigwig_files is not None:
-            bw_signal = grelu.io.bigwig.read_bigwig(
-                df, self.bigwig_files, aggfunc=None
-            )[0]
-            # apply transform
-            if self.bigwig_transforms is not None:
-                for i, transform in enumerate(self.bigwig_transforms):
-                    bw_signal[i] = transform(bw_signal[i])
-            # bw_signal is a numpy array of shape (n_bigwig, seq_length)
-            # TODO: bigwig_signal clip & normalization
-            # if self.bigwig_signal_max_clip is not None:
-            #     bw_signal = np.clip(
-            #         bw_signal, a_min=None, a_max=self.bigwig_signal_max_clip
-            #     )
-            bw_signal = torch.tensor(bw_signal, dtype=torch.float32)
-            seq = torch.cat([seq, bw_signal], dim=0)
+        # ---- 3. Build input (sequence + optional channels) ----
+        seq = self._build_input(chrom, new_start, new_end, apply_rc)
 
         if self.prediction_mode:
             return seq
@@ -534,7 +566,8 @@ class InterChromDataset(Dataset):
                         pairs.append((c1, c2))
                 elif self.split_mode == "test":
                     if (c1 in self.test_chroms or c2 in self.test_chroms) and (
-                        c1 not in self.val_chroms and c2 not in self.val_chroms
+                        c1 not in self.val_chroms
+                        and c2 not in self.val_chroms
                     ):
                         pairs.append((c1, c2))
         return pairs
@@ -610,19 +643,16 @@ class InterChromDataset(Dataset):
         self, chrom: str, start: int, end: int, apply_rc: bool
     ) -> torch.Tensor:
         channels = [
-            src.fetch(chrom, start, end, rc=apply_rc) for src in self.input_sources
+            src.fetch(chrom, start, end, rc=apply_rc)
+            for src in self.input_sources
         ]
         combined = np.concatenate(channels, axis=0)
         return torch.tensor(combined, dtype=torch.float32)
 
     def _fetch_target(
         self,
-        cool_chrom1: str,
-        start1: int,
-        end1: int,
-        cool_chrom2: str,
-        start2: int,
-        end2: int,
+        cool_chrom1: str, start1: int, end1: int,
+        cool_chrom2: str, start2: int, end2: int,
     ) -> torch.Tensor:
         label_np = self.target_source.fetch(
             cool_chrom1, start1, end1, cool_chrom2, start2, end2
@@ -687,6 +717,8 @@ class InterChromDataset(Dataset):
 
         cool_chrom1 = self._to_cool_chrom(chrom1)
         cool_chrom2 = self._to_cool_chrom(chrom2)
-        label = self._fetch_target(cool_chrom1, start1, end1, cool_chrom2, start2, end2)
+        label = self._fetch_target(
+            cool_chrom1, start1, end1, cool_chrom2, start2, end2
+        )
 
         return input1, input2, label, chr1_idx, chr2_idx
