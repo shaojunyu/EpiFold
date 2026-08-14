@@ -1,0 +1,43 @@
+# Optimized 800-bin intra-chromosomal model.
+# 8M/10K model: encoder RF 15,356 bp; decoder RF 1,025 bins.
+embedding_dim: 96
+rel_pos_dim: 32
+overlap_size: 200
+pair_feature_mode: mean_absdiff
+use_symmetric2d: false
+encoder_params:
+    n_blocks: 11
+    stem_kernel_size: 11
+    stem_channels: 128
+    channel_init: 96
+    kernel_size: 3
+    norm: True
+    pool_func: max
+    pool_size: 2
+    residual: True
+    act_func: gelu
+    order: ACNDR
+    skip_layers: [6, 8, 10]
+    skip_act_func: gelu
+transformer_params:
+    n_blocks: 4
+    n_heads: 8
+    n_pos_features: 32
+    key_len: 32
+    value_len: 32
+    pos_dropout: 0.01
+    attn_dropout: 0.05
+    ff_dropout: 0.05
+decoder_params:
+    n_blocks: 9
+    stem_channels: 128
+    stem_kernel_size: 3
+    channel_init: 96
+    bottleneck: True
+    kernel_size: 3
+    dilation_mult: 2
+    norm: True
+    residual: True
+    dropout: 0.1
+    act_func: gelu
+    order: ACNDR
