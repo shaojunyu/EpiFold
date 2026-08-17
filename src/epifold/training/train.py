@@ -816,6 +816,7 @@ def build_inter_model(
         test_chroms=test_chroms,
         inter_intervals_file=args.inter_intervals_file,
         inter_random_samples_per_epoch=args.inter_random_samples_per_epoch,
+        inter_samples_per_epoch=args.inter_samples_per_epoch,
         seed=args.seed,
     )
 
@@ -863,6 +864,8 @@ def build_inter_model(
         hotspot_donut_enrichment=args.hotspot_donut_enrichment,
         hotspot_stripe_enrichment=args.hotspot_stripe_enrichment,
         compile_model=args.compile_model,
+        inter_samples_per_epoch=args.inter_samples_per_epoch,
+        seed=args.seed,
         max_epochs=args.max_epochs,
         output_dir=args.output_dir,
         checkpoint=True,

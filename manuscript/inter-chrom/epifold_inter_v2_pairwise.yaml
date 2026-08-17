@@ -25,6 +25,10 @@ encoder_params:
     residual: True
     act_func: gelu
     order: ACNDR
+    # Keep the architecture used by the validated inter-chromosomal
+    # checkpoints explicit. These used to come from a separate model default.
+    skip_layers: [5, 7, 9]
+    skip_act_func: gelu
 transformer_params:
     n_blocks: 4
     n_heads: 8

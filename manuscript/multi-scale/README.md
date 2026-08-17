@@ -119,7 +119,7 @@ srun -p gengpu -A p32700 -t 2-00:00:00 --gres=gpu:h100:1 -c 16 --mem=120G \
     --random_samples_per_epoch 3000 \
     --max_epochs 200 --patience 10 --learning_rate 0.0003 \
     --batch_size 1 --accumulate_grad_batches 2 --num_workers 10 \
-    --devices 0 --precision bf16-mixed --seed 42 \
+    --devices 0,1 --precision bf16-mixed --seed 42 \
     --model_params manuscript/multi-scale/epifold_config_10m.yaml \
     --output_dir tmp/multi-scale/models/v2/epifold_hffc6_10m
 ```

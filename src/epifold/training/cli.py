@@ -333,6 +333,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Epoch size for inter-chromosomal random-mode training "
         "(required when --inter_intervals_file is omitted and --inter_mode is set).",
     )
+    inter.add_argument(
+        "--inter_samples_per_epoch",
+        type=int,
+        default=None,
+        help=(
+            "Number of fixed inter-chromosomal training intervals sampled "
+            "without replacement per epoch. Sampling is stratified by the "
+            "CSV layer column; validation and test remain complete."
+        ),
+    )
 
     # ---- output ----
     p.add_argument(

@@ -7,10 +7,121 @@ import numpy
 from datetime import timedelta
 from .model.models import EpiFoldModel
 from torchmetrics.functional.regression import pearson_corrcoef
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Sampler
 import logging
 from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping
 from pytorch_lightning.loggers import CSVLogger, TensorBoardLogger
+
+
+class StratifiedDistributedSampler(Sampler[int]):
+    """Sample a fresh, stratified, non-overlapping subset on every epoch.
+
+    All DDP ranks deterministically construct the same global subset, then
+    take disjoint strided slices. This keeps the requested sample count global
+    rather than multiplying it by the number of GPUs.
+    """
+
+    def __init__(
+        self,
+        strata,
+        num_samples: int,
+        num_replicas: int = 1,
+        rank: int | None = None,
+        seed: int = 42,
+    ):
+        self.strata = numpy.asarray(strata)
+        self.num_replicas = int(num_replicas)
+        self.rank = rank
+        self.seed = int(seed)
+        self.epoch = 0
+
+        if self.num_replicas < 1:
+            raise ValueError("num_replicas must be at least 1")
+        if not 0 < int(num_samples) <= len(self.strata):
+            raise ValueError(
+                "num_samples must be between 1 and the number of intervals; "
+                f"got {num_samples} for {len(self.strata)} intervals"
+            )
+        # Equal per-rank lengths avoid DDP hangs. At most num_replicas - 1
+        # requested samples are omitted when the count is not divisible.
+        self.global_num_samples = (
+            int(num_samples) // self.num_replicas
+        ) * self.num_replicas
+        if self.global_num_samples == 0:
+            raise ValueError("num_samples must be at least num_replicas")
+
+    def set_epoch(self, epoch: int) -> None:
+        self.epoch = int(epoch)
+
+    def __len__(self) -> int:
+        return self.global_num_samples // self.num_replicas
+
+    def _rank(self) -> int:
+        if self.rank is not None:
+            return int(self.rank)
+        if torch.distributed.is_available() and torch.distributed.is_initialized():
+            return torch.distributed.get_rank()
+        return 0
+
+    def _global_indices(self) -> numpy.ndarray:
+        rng = numpy.random.default_rng(self.seed + self.epoch)
+        groups = [numpy.flatnonzero(self.strata == value) for value in numpy.unique(self.strata)]
+        n_groups = len(groups)
+        base, remainder = divmod(self.global_num_samples, n_groups)
+
+        selected = []
+        selected_mask = numpy.zeros(len(self.strata), dtype=bool)
+        for i, group in enumerate(groups):
+            quota = base + (i < remainder)
+            take = min(quota, len(group))
+            chosen = rng.choice(group, size=take, replace=False)
+            selected.append(chosen)
+            selected_mask[chosen] = True
+
+        chosen = numpy.concatenate(selected)
+        missing = self.global_num_samples - len(chosen)
+        if missing:
+            remaining = numpy.flatnonzero(~selected_mask)
+            chosen = numpy.concatenate(
+                [chosen, rng.choice(remaining, size=missing, replace=False)]
+            )
+        rng.shuffle(chosen)
+        return chosen
+
+    def __iter__(self):
+        rank = self._rank()
+        if not 0 <= rank < self.num_replicas:
+            raise ValueError(f"rank {rank} is invalid for {self.num_replicas} replicas")
+        indices = self._global_indices()[rank :: self.num_replicas]
+        return iter(indices.tolist())
+
+
+class DistributedEvalSampler(Sampler[int]):
+    """Partition an evaluation dataset across ranks with equal lengths."""
+
+    def __init__(self, dataset_size: int, num_replicas: int, rank: int | None = None):
+        self.dataset_size = int(dataset_size)
+        self.num_replicas = int(num_replicas)
+        self.rank = rank
+        self.num_samples = (self.dataset_size + self.num_replicas - 1) // self.num_replicas
+        self.total_size = self.num_samples * self.num_replicas
+
+    def __len__(self) -> int:
+        return self.num_samples
+
+    def _rank(self) -> int:
+        if self.rank is not None:
+            return int(self.rank)
+        if torch.distributed.is_available() and torch.distributed.is_initialized():
+            return torch.distributed.get_rank()
+        return 0
+
+    def __iter__(self):
+        indices = list(range(self.dataset_size))
+        padding = self.total_size - self.dataset_size
+        if padding:
+            indices.extend(indices[:padding])
+        return iter(indices[self._rank() : self.total_size : self.num_replicas])
 
 
 class EpiFoldLightning(pl.LightningModule):
@@ -455,6 +566,38 @@ class EpiFoldLightning(pl.LightningModule):
             name="tensorboard_logs",
         )
 
+        # Optional fixed-interval subsampling. The sampler itself partitions
+        # the selected indices across ranks, so Lightning must not replace it
+        # with another distributed sampler.
+        stratified_sampler = None
+        distributed_val_sampler = None
+        samples_per_epoch = self.train_params.get("inter_samples_per_epoch")
+        if samples_per_epoch is not None:
+            intervals = getattr(train_dataset, "intervals", None)
+            if intervals is None or "layer" not in intervals.columns:
+                raise ValueError(
+                    "--inter_samples_per_epoch requires fixed intervals with "
+                    "a layer column"
+                )
+            devices = self.train_params["devices"]
+            num_replicas = len(devices) if isinstance(devices, (list, tuple)) else 1
+            stratified_sampler = StratifiedDistributedSampler(
+                intervals["layer"].to_numpy(),
+                num_samples=samples_per_epoch,
+                num_replicas=num_replicas,
+                seed=self.train_params.get("seed", 42),
+            )
+            distributed_val_sampler = DistributedEvalSampler(
+                len(val_dataset), num_replicas=num_replicas
+            )
+            logging.getLogger(__name__).info(
+                "Stratified inter sampling: %d of %d intervals per epoch "
+                "across %d ranks",
+                stratified_sampler.global_num_samples,
+                len(intervals),
+                num_replicas,
+            )
+
         # Trainer
         # All parameters in the selected model participate in its forward
         # pass, so avoid an unnecessary autograd-graph traversal each step.
@@ -479,8 +622,19 @@ class EpiFoldLightning(pl.LightningModule):
             else 1,
             strategy=strategy,
             enable_model_summary=False,
+            use_distributed_sampler=stratified_sampler is None,
         )
-        if self.train_params.get("train_sampler_size", None) is not None:
+        if stratified_sampler is not None:
+            train_loader = DataLoader(
+                train_dataset,
+                batch_size=self.train_params["batch_size"],
+                pin_memory=True,
+                num_workers=self.train_params["num_workers"],
+                sampler=stratified_sampler,
+                persistent_workers=True,
+                drop_last=True,
+            )
+        elif self.train_params.get("train_sampler_size", None) is not None:
             sampler = torch.utils.data.RandomSampler(
                 train_dataset,
                 replacement=False,
@@ -512,6 +666,7 @@ class EpiFoldLightning(pl.LightningModule):
             batch_size=self.train_params["batch_size"],
             pin_memory=True,
             num_workers=self.train_params["num_workers"],
+            sampler=distributed_val_sampler,
             # prefetch_factor=1,
             persistent_workers=True,
         )

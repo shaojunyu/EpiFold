@@ -1,6 +1,6 @@
 # HCT116 Multi-modal EpiFold Training
 
-Train EpiFold on HCT116 cell line using 6 chromatin-interaction assays, each with **epi+seq** (with bigwig) and **seq-only** (DNA sequence only) models — **12 models per scale**.
+Train EpiFold on HCT116 cell line using 6 chromatin-interaction assays, each with **epi+seq** (with the matching bigwig) and **seq-only** (DNA sequence only) models — **12 models per scale**. An additional cross-ChIP control uses the other five ChIP tracks while excluding the ChIP track matching each contact-map target.
 
 ## Key Parameters
 
@@ -41,22 +41,28 @@ Train EpiFold on HCT116 cell line using 6 chromatin-interaction assays, each wit
 tmp/multi-modal/models/v2/HCT116_4M_5K/
 ├── H3K27ac/
 │   ├── seq_chip/          (EpiFold + H3K27ac bigwig)
-│   └── seq_only/          (DNA sequence only)
+│   ├── seq_only/          (DNA sequence only)
+│   └── seq_other5_chip/   (sequence + the other 5 ChIP tracks)
 ├── H3K27me3/
 │   ├── seq_chip/          (EpiFold + H3K27me3 bigwig)
-│   └── seq_only/
+│   ├── seq_only/
+│   └── seq_other5_chip/
 ├── CTCF/
 │   ├── seq_chip/          (EpiFold + CTCF bigwig)
-│   └── seq_only/
+│   ├── seq_only/
+│   └── seq_other5_chip/
 ├── RNAP2/
 │   ├── seq_chip/          (EpiFold + POLR2A bigwig)
-│   └── seq_only/
+│   ├── seq_only/
+│   └── seq_other5_chip/
 ├── H3K4me3/
 │   ├── seq_chip/          (EpiFold + H3K4me3 bigwig)
-│   └── seq_only/
+│   ├── seq_only/
+│   └── seq_other5_chip/
 └── RAD21/
     ├── seq_chip/          (EpiFold + RAD21 bigwig)
-    └── seq_only/
+    ├── seq_only/
+    └── seq_other5_chip/
 ```
 
 ## Training: All 12 Models (SLURM Parallel)
@@ -268,6 +274,145 @@ sleep 1
 
 wait
 echo "All 12 HCT116 multi-modal jobs submitted."
+```
+
+## Cross-ChIP Control: Sequence + Other 5 ChIP Tracks (4M / 5K)
+
+For each contact-map target, exclude its matching ChIP track and use all five
+remaining ChIP tracks together. These six models use the same split, seed,
+architecture, normalization, and optimization settings as the models above.
+Each model has 9 input channels: 4 DNA channels plus 5 bigWig channels.
+
+| Contact-map target | Five ChIP inputs |
+|---|---|
+| H3K27ac | H3K27me3, CTCF, POLR2A, H3K4me3, RAD21 |
+| H3K27me3 | H3K27ac, CTCF, POLR2A, H3K4me3, RAD21 |
+| CTCF | H3K27ac, H3K27me3, POLR2A, H3K4me3, RAD21 |
+| RNAP2 | H3K27ac, H3K27me3, CTCF, H3K4me3, RAD21 |
+| H3K4me3 | H3K27ac, H3K27me3, CTCF, POLR2A, RAD21 |
+| RAD21 | H3K27ac, H3K27me3, CTCF, POLR2A, H3K4me3 |
+
+```bash
+conda activate /projects/p32700/conda_envs/epifold
+
+MM_H3K27AC_BW=manuscript/data/chipseq/bigwig/HCT116-H3K27ac_ENCFF340TPS.cpm.bw
+MM_H3K27ME3_BW=manuscript/data/chipseq/bigwig/HCT116-H3K27me3_ENCFF824RFB.cpm.bw
+MM_CTCF_BW=manuscript/data/HCT116/ENCFF388PVO_HCT116_CTCF_ChIP-seq_FC.bigWig
+MM_POLR2A_BW=manuscript/data/HCT116/ENCFF856HUR_POLR2A_ChIP-seq_FC.bigWig
+MM_H3K4ME3_BW=manuscript/data/HCT116/ENCFF144ZRX_HCT116_H3K4me3_ChIP_Seq.bigWig
+MM_RAD21_BW=tmp/chia_pet/data/HCT116-RAD-mAC-auxin-0h-RAD21-ChIP-seq-Rep1.cpm.bw
+
+mkdir -p tmp/multi-modal/models/v2/HCT116_4M_5K/{H3K27ac,H3K27me3,CTCF,RNAP2,H3K4me3,RAD21}/seq_other5_chip
+
+# H3K27ac contact map; exclude H3K27ac ChIP
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 12 --mem 80G \
+    -J "multi_H3K27ac_o5" \
+    --output tmp/multi-modal/models/v2/HCT116_4M_5K/H3K27ac/seq_other5_chip.log \
+    env PYTHONPATH=src python -m epifold.training.train \
+        --cool_files manuscript/data/hichip/cool/HCT116-H3K27ac_240126.mcool \
+        --target_normalization log2 \
+        --bw_files "$MM_H3K27ME3_BW,$MM_CTCF_BW,$MM_POLR2A_BW,$MM_H3K4ME3_BW,$MM_RAD21_BW" \
+        --bw_transforms log \
+        --window_size 4_000_000 --resolution 5_000 \
+        --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+        --batch_size 2 --precision bf16-mixed \
+        --max_epochs 200 --patience 10 --learning_rate 0.0003 \
+        --random_samples_per_epoch 3000 \
+        --model_params manuscript/multi-modal/epifold_config_4m_5k.yaml \
+        --output_dir tmp/multi-modal/models/v2/HCT116_4M_5K/H3K27ac/seq_other5_chip &
+sleep 1
+
+# H3K27me3 contact map; exclude H3K27me3 ChIP
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 12 --mem 80G \
+    -J "multi_H3K27me3_o5" \
+    --output tmp/multi-modal/models/v2/HCT116_4M_5K/H3K27me3/seq_other5_chip.log \
+    env PYTHONPATH=src python -m epifold.training.train \
+        --cool_files manuscript/data/hichip/cool/HCT116-H3K27me3_240126.mcool \
+        --target_normalization log2 \
+        --bw_files "$MM_H3K27AC_BW,$MM_CTCF_BW,$MM_POLR2A_BW,$MM_H3K4ME3_BW,$MM_RAD21_BW" \
+        --bw_transforms log \
+        --window_size 4_000_000 --resolution 5_000 \
+        --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+        --batch_size 2 --precision bf16-mixed \
+        --max_epochs 200 --patience 10 --learning_rate 0.0003 \
+        --random_samples_per_epoch 3000 \
+        --model_params manuscript/multi-modal/epifold_config_4m_5k.yaml \
+        --output_dir tmp/multi-modal/models/v2/HCT116_4M_5K/H3K27me3/seq_other5_chip &
+sleep 1
+
+# CTCF contact map; exclude CTCF ChIP
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 12 --mem 80G \
+    -J "multi_CTCF_o5" \
+    --output tmp/multi-modal/models/v2/HCT116_4M_5K/CTCF/seq_other5_chip.log \
+    env PYTHONPATH=src python -m epifold.training.train \
+        --cool_files manuscript/data/HCT116/4DNFI64T1MDG_HCT116_CTCF_ChIA-PET_5K.cool \
+        --target_normalization log2 \
+        --bw_files "$MM_H3K27AC_BW,$MM_H3K27ME3_BW,$MM_POLR2A_BW,$MM_H3K4ME3_BW,$MM_RAD21_BW" \
+        --bw_transforms log \
+        --window_size 4_000_000 --resolution 5_000 \
+        --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+        --batch_size 2 --precision bf16-mixed \
+        --max_epochs 200 --patience 10 --learning_rate 0.0003 \
+        --random_samples_per_epoch 3000 \
+        --model_params manuscript/multi-modal/epifold_config_4m_5k.yaml \
+        --output_dir tmp/multi-modal/models/v2/HCT116_4M_5K/CTCF/seq_other5_chip &
+sleep 1
+
+# RNAP2 contact map; exclude POLR2A ChIP
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 12 --mem 80G \
+    -J "multi_RNAP2_o5" \
+    --output tmp/multi-modal/models/v2/HCT116_4M_5K/RNAP2/seq_other5_chip.log \
+    env PYTHONPATH=src python -m epifold.training.train \
+        --cool_files manuscript/data/HCT116/4DNFIN6U7MPI_HCT116_RNAPII_ChIA-PET_5K.cool \
+        --target_normalization log2 \
+        --bw_files "$MM_H3K27AC_BW,$MM_H3K27ME3_BW,$MM_CTCF_BW,$MM_H3K4ME3_BW,$MM_RAD21_BW" \
+        --bw_transforms log \
+        --window_size 4_000_000 --resolution 5_000 \
+        --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+        --batch_size 2 --precision bf16-mixed \
+        --max_epochs 200 --patience 10 --learning_rate 0.0003 \
+        --random_samples_per_epoch 3000 \
+        --model_params manuscript/multi-modal/epifold_config_4m_5k.yaml \
+        --output_dir tmp/multi-modal/models/v2/HCT116_4M_5K/RNAP2/seq_other5_chip &
+sleep 1
+
+# H3K4me3 contact map; exclude H3K4me3 ChIP
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 12 --mem 80G \
+    -J "multi_H3K4me3_o5" \
+    --output tmp/multi-modal/models/v2/HCT116_4M_5K/H3K4me3/seq_other5_chip.log \
+    env PYTHONPATH=src python -m epifold.training.train \
+        --cool_files manuscript/data/HCT116/GSM8900865_MC-ChIP_HCT116_H3K4me3_UT.mcool \
+        --target_normalization log2 \
+        --bw_files "$MM_H3K27AC_BW,$MM_H3K27ME3_BW,$MM_CTCF_BW,$MM_POLR2A_BW,$MM_RAD21_BW" \
+        --bw_transforms log \
+        --window_size 4_000_000 --resolution 5_000 \
+        --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+        --batch_size 2 --precision bf16-mixed \
+        --max_epochs 200 --patience 10 --learning_rate 0.0003 \
+        --random_samples_per_epoch 3000 \
+        --model_params manuscript/multi-modal/epifold_config_4m_5k.yaml \
+        --output_dir tmp/multi-modal/models/v2/HCT116_4M_5K/H3K4me3/seq_other5_chip &
+sleep 1
+
+# RAD21 contact map; exclude RAD21 ChIP
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 12 --mem 80G \
+    -J "multi_RAD21_o5" \
+    --output tmp/multi-modal/models/v2/HCT116_4M_5K/RAD21/seq_other5_chip.log \
+    env PYTHONPATH=src python -m epifold.training.train \
+        --cool_files tmp/chia_pet/data/HCT116_RAD21_ChIA-PET_merged.mcool \
+        --target_normalization log2 \
+        --bw_files "$MM_H3K27AC_BW,$MM_H3K27ME3_BW,$MM_CTCF_BW,$MM_POLR2A_BW,$MM_H3K4ME3_BW" \
+        --bw_transforms log \
+        --window_size 4_000_000 --resolution 5_000 \
+        --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+        --batch_size 2 --precision bf16-mixed \
+        --max_epochs 200 --patience 10 --learning_rate 0.0003 \
+        --random_samples_per_epoch 3000 \
+        --model_params manuscript/multi-modal/epifold_config_4m_5k.yaml \
+        --output_dir tmp/multi-modal/models/v2/HCT116_4M_5K/RAD21/seq_other5_chip &
+
+wait
+echo "All 6 other-five-ChIP control jobs finished."
 ```
 
 ## Create Output Directories First

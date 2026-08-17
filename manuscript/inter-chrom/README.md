@@ -13,16 +13,15 @@ PYTHONPATH=src python scripts/preprocess_inter.py \
     --resolution 100000 \
     --block_size 10000000 \
     --n_layers 10 \
-    --chroms chr1,chr2,chr7,chr12 \
     --split_strategy region_random \
     --only_autosomes \
-    --output_dir manuscript/inter-chrom/intervals_subset_chr1_2_7_12
+    --output_dir manuscript/inter-chrom/intervals_region_autosomes
 ```
 
 The output directory contains `train.csv`, `val.csv`, and `test.csv`. These
 generated interval files are intentionally ignored by Git.
 
-## 2. Train the final model
+## 2. Train the full autosomal model
 
 ```bash
 PYTHONPATH=src python -m epifold.training.train \
@@ -36,7 +35,8 @@ PYTHONPATH=src python -m epifold.training.train \
     --shift_prob 0 \
     --max_seq_shift 0 \
     --rc_prob 0 \
-    --inter_intervals_dir manuscript/inter-chrom/intervals_subset_chr1_2_7_12 \
+    --inter_intervals_dir manuscript/inter-chrom/intervals_region_autosomes \
+    --inter_samples_per_epoch 10000 \
     --batch_size 1 \
     --devices 0,1 \
     --precision bf16-mixed \
@@ -57,12 +57,15 @@ PYTHONPATH=src python -m epifold.training.train \
     --learning_rate 0.0003 \
     --weight_decay 0.01 \
     --compile \
-    --output_dir tmp/inter-chrom/v2_subset_chr1_2_7_12_pairwise_patch_hotspot
+    --output_dir tmp/inter-chrom/v2_autosomes_pairwise_patch_hotspot_sample10k
 ```
 
 For `log2(count + 1)` targets, `3.4594316` corresponds to a raw contact count
 of 10. The patch detector selects compact 5x5 regions enriched over an 11x11
 donut and over horizontal and vertical backgrounds.
+
+Keep shift and reverse-complement augmentation off: the two input windows and
+the inter-chromosomal contact target must remain coordinate-aligned.
 
 ## 3. Predict and generate figures
 

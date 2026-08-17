@@ -65,7 +65,23 @@ for mcool_file in manuscript/data/TCGA_HiChIP/mcool/*T1_H3K27ac.allValidPairs.mc
 done
 ```
 
-## Model Training
+## Model Training: Seq only vs Seq + CNV (v3)
+
+Each BRCA sample is trained independently with two otherwise identical models:
+
+- `seq_only`: DNA sequence only.
+- `seq_cnv`: DNA sequence plus the matched ASCAT total-copy-number track.
+
+Both models predict the same 4 Mb H3K27ac HiChIP target at 10 kb resolution
+(400 x 400 bins). CNV values use the default stable transform
+`log2(Copy_Number / 2 + 1)`. The only input difference between each paired run
+is the presence of `--cnv_file`.
+
+The v3 architecture uses an 11-block encoder (15,356 bp receptive field), no
+encoder skip connections, legacy `flatten + Linear` chunk projection,
+`concat` pair features with output symmetrization, and a 7-block decoder
+(257-bin receptive field). See
+`manuscript/TCGA_HiChIP/epifold_config_v3_4m_10k.yaml`.
 
 5 BRCA samples with mcool > 500M and matching CNV data:
 
@@ -77,68 +93,193 @@ done
 | BRCA-C9C8D426-A3FD-4455-89A9-768BC01D66A9-X003-S02-B1-T1_H3K27ac | 565M | 6b20f4a5-91c3-482f-a923-6be878ec942f.wgs.ASCAT.copy_number_variation.seg.txt |
 | BRCA-DD69EDE9-142D-46E2-AA06-58D07D3230FB-X002-S04-B1-T1_H3K27ac | 632M | 0af39534-c671-4121-8ca6-dbdb27ec78a5.wgs.ASCAT.copy_number_variation.seg.txt |
 
+The following 10 commands are standalone and can be launched one at a time.
+
 ```bash
-OUTPUT_BASE="tmp/TCGA_HiChIP"
-MODEL_CONFIG="manuscript/TCGA_HiChIP/model_config_TCGA.yaml"
-MCOOL_DIR="manuscript/data/TCGA_HiChIP/mcool"
-CNV_DIR="manuscript/data/TCGA_HiChIP/WGS_ASCAT_CNV_calls"
+# BRCA-8D1E6006: Seq only
+mkdir -p tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-8D1E6006/seq_only
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 12 --mem 80G \
+    -J BRCA-8D1E6006_seq \
+    --output tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-8D1E6006/seq_only.log \
+    env PYTHONPATH=src /gpfs/projects/p32700/conda_envs/epifold/bin/python \
+    -m epifold.training.train \
+    --cool_files manuscript/data/TCGA_HiChIP/mcool/BRCA-8D1E6006-85CB-484A-8B5C-30766D90137B-X005-S02-B1-T1_H3K27ac.allValidPairs.mcool \
+    --window_size 4_000_000 --resolution 10_000 \
+    --target_normalization log2 --use_fold fold0 \
+    --random_samples_per_epoch 3000 \
+    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+    --batch_size 2 --num_workers 6 --devices 0 --precision bf16-mixed \
+    --compile \
+    --max_epochs 200 --patience 30 --learning_rate 0.0003 \
+    --model_params manuscript/TCGA_HiChIP/epifold_config_v3_4m_10k.yaml \
+    --output_dir tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-8D1E6006/seq_only
 
-declare -A SAMPLES
-SAMPLES["BRCA-8D1E6006-85CB-484A-8B5C-30766D90137B-X005-S02-B1-T1_H3K27ac"]="278a53ec-162d-45bf-a3b6-bb259ac1f1a8.wgs.ASCAT.copy_number_variation.seg.txt"
-SAMPLES["BRCA-94AF19F0-1F2A-41EC-8CB6-96C76227811F-X003-S01-B1-T1_H3K27ac"]="a1cd3939-84bf-4f36-acc1-75347ed8bff6.wgs.ASCAT.copy_number_variation.seg.txt"
-SAMPLES["BRCA-C147AAD5-A8F1-41D5-8709-21820BE50902-X005-S01-B1-T1_H3K27ac"]="a7c26dde-f8c4-4534-9c04-a90203311791.wgs.ASCAT.copy_number_variation.seg.txt"
-SAMPLES["BRCA-C9C8D426-A3FD-4455-89A9-768BC01D66A9-X003-S02-B1-T1_H3K27ac"]="6b20f4a5-91c3-482f-a923-6be878ec942f.wgs.ASCAT.copy_number_variation.seg.txt"
-SAMPLES["BRCA-DD69EDE9-142D-46E2-AA06-58D07D3230FB-X002-S04-B1-T1_H3K27ac"]="0af39534-c671-4121-8ca6-dbdb27ec78a5.wgs.ASCAT.copy_number_variation.seg.txt"
+# BRCA-8D1E6006: Seq + CNV
+mkdir -p tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-8D1E6006/seq_cnv
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 12 --mem 80G \
+    -J BRCA-8D1E6006_cnv \
+    --output tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-8D1E6006/seq_cnv.log \
+    env PYTHONPATH=src /gpfs/projects/p32700/conda_envs/epifold/bin/python \
+    -m epifold.training.train \
+    --cool_files manuscript/data/TCGA_HiChIP/mcool/BRCA-8D1E6006-85CB-484A-8B5C-30766D90137B-X005-S02-B1-T1_H3K27ac.allValidPairs.mcool \
+    --cnv_file manuscript/data/TCGA_HiChIP/WGS_ASCAT_CNV_calls/278a53ec-162d-45bf-a3b6-bb259ac1f1a8.wgs.ASCAT.copy_number_variation.seg.txt \
+    --window_size 4_000_000 --resolution 10_000 \
+    --target_normalization log2 --use_fold fold0 \
+    --random_samples_per_epoch 3000 \
+    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+    --batch_size 2 --num_workers 6 --devices 0 --precision bf16-mixed \
+    --compile \
+    --max_epochs 200 --patience 30 --learning_rate 0.0003 \
+    --model_params manuscript/TCGA_HiChIP/epifold_config_v3_4m_10k.yaml \
+    --output_dir tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-8D1E6006/seq_cnv
 
-for sample_name in "${!SAMPLES[@]}"; do
-    cnv_file="${SAMPLES[$sample_name]}"
-    mcool_file="${MCOOL_DIR}/${sample_name}.allValidPairs.mcool"
-    cnv_path="${CNV_DIR}/${cnv_file}"
-    output_dir="${OUTPUT_BASE}/${sample_name:0:13}"
+# BRCA-94AF19F0: Seq only
+mkdir -p tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-94AF19F0/seq_only
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 12 --mem 80G \
+    -J BRCA-94AF19F0_seq \
+    --output tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-94AF19F0/seq_only.log \
+    env PYTHONPATH=src /gpfs/projects/p32700/conda_envs/epifold/bin/python \
+    -m epifold.training.train \
+    --cool_files manuscript/data/TCGA_HiChIP/mcool/BRCA-94AF19F0-1F2A-41EC-8CB6-96C76227811F-X003-S01-B1-T1_H3K27ac.allValidPairs.mcool \
+    --window_size 4_000_000 --resolution 10_000 \
+    --target_normalization log2 --use_fold fold0 \
+    --random_samples_per_epoch 3000 \
+    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+    --batch_size 2 --num_workers 6 --devices 0 --precision bf16-mixed \
+    --compile \
+    --max_epochs 200 --patience 30 --learning_rate 0.0003 \
+    --model_params manuscript/TCGA_HiChIP/epifold_config_v3_4m_10k.yaml \
+    --output_dir tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-94AF19F0/seq_only
 
-    echo "Submitting jobs for: ${sample_name}"
+# BRCA-94AF19F0: Seq + CNV
+mkdir -p tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-94AF19F0/seq_cnv
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 12 --mem 80G \
+    -J BRCA-94AF19F0_cnv \
+    --output tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-94AF19F0/seq_cnv.log \
+    env PYTHONPATH=src /gpfs/projects/p32700/conda_envs/epifold/bin/python \
+    -m epifold.training.train \
+    --cool_files manuscript/data/TCGA_HiChIP/mcool/BRCA-94AF19F0-1F2A-41EC-8CB6-96C76227811F-X003-S01-B1-T1_H3K27ac.allValidPairs.mcool \
+    --cnv_file manuscript/data/TCGA_HiChIP/WGS_ASCAT_CNV_calls/a1cd3939-84bf-4f36-acc1-75347ed8bff6.wgs.ASCAT.copy_number_variation.seg.txt \
+    --window_size 4_000_000 --resolution 10_000 \
+    --target_normalization log2 --use_fold fold0 \
+    --random_samples_per_epoch 3000 \
+    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+    --batch_size 2 --num_workers 6 --devices 0 --precision bf16-mixed \
+    --compile \
+    --max_epochs 200 --patience 30 --learning_rate 0.0003 \
+    --model_params manuscript/TCGA_HiChIP/epifold_config_v3_4m_10k.yaml \
+    --output_dir tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-94AF19F0/seq_cnv
 
-    # Submit training job WITHOUT CNV
-    srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:h100:1 -c 12 --mem 80G \
-        -J "${sample_name:0:13}_noCNV_8M" \
-        --output "${OUTPUT_BASE}/${sample_name:0:13}_noCNV_8M.log" \
-        env PYTHONPATH=src python -m epifold.training.train \
-            --cool_files "$mcool_file" \
-            --window_size 8_000_000 --resolution 10_000 \
-            --target_normalization log2 --use_fold fold0 \
-            --random_samples_per_epoch 3000 \
-            --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
-            --batch_size 1 \
-            --accumulate_grad_batches 2 \
-            --max_epochs 200 --patience 20 --learning_rate 0.0003 \
-            --pearson_loss_weight 0 \
-            --model_params "$MODEL_CONFIG" \
-            --output_dir "${output_dir}_noCNV_8M" &
+# BRCA-C147AAD5: Seq only
+mkdir -p tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-C147AAD5/seq_only
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 12 --mem 80G \
+    -J BRCA-C147AAD5_seq \
+    --output tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-C147AAD5/seq_only.log \
+    env PYTHONPATH=src /gpfs/projects/p32700/conda_envs/epifold/bin/python \
+    -m epifold.training.train \
+    --cool_files manuscript/data/TCGA_HiChIP/mcool/BRCA-C147AAD5-A8F1-41D5-8709-21820BE50902-X005-S01-B1-T1_H3K27ac.allValidPairs.mcool \
+    --window_size 4_000_000 --resolution 10_000 \
+    --target_normalization log2 --use_fold fold0 \
+    --random_samples_per_epoch 3000 \
+    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+    --batch_size 2 --num_workers 6 --devices 0 --precision bf16-mixed \
+    --compile \
+    --max_epochs 200 --patience 30 --learning_rate 0.0003 \
+    --model_params manuscript/TCGA_HiChIP/epifold_config_v3_4m_10k.yaml \
+    --output_dir tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-C147AAD5/seq_only
 
-    sleep 2
+# BRCA-C147AAD5: Seq + CNV
+mkdir -p tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-C147AAD5/seq_cnv
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 12 --mem 80G \
+    -J BRCA-C147AAD5_cnv \
+    --output tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-C147AAD5/seq_cnv.log \
+    env PYTHONPATH=src /gpfs/projects/p32700/conda_envs/epifold/bin/python \
+    -m epifold.training.train \
+    --cool_files manuscript/data/TCGA_HiChIP/mcool/BRCA-C147AAD5-A8F1-41D5-8709-21820BE50902-X005-S01-B1-T1_H3K27ac.allValidPairs.mcool \
+    --cnv_file manuscript/data/TCGA_HiChIP/WGS_ASCAT_CNV_calls/a7c26dde-f8c4-4534-9c04-a90203311791.wgs.ASCAT.copy_number_variation.seg.txt \
+    --window_size 4_000_000 --resolution 10_000 \
+    --target_normalization log2 --use_fold fold0 \
+    --random_samples_per_epoch 3000 \
+    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+    --batch_size 2 --num_workers 6 --devices 0 --precision bf16-mixed \
+    --compile \
+    --max_epochs 200 --patience 30 --learning_rate 0.0003 \
+    --model_params manuscript/TCGA_HiChIP/epifold_config_v3_4m_10k.yaml \
+    --output_dir tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-C147AAD5/seq_cnv
 
-    # Submit training job WITH CNV
-    srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:h100:1 -c 12 --mem 80G \
-        -J "${sample_name:0:13}_CNV_8M" \
-        --output "${OUTPUT_BASE}/${sample_name:0:13}_CNV_8M.log" \
-        env PYTHONPATH=src python -m epifold.training.train \
-            --cool_files "$mcool_file" \
-            --window_size 8_000_000 --resolution 10_000 \
-            --target_normalization log2 --use_fold fold0 \
-            --random_samples_per_epoch 3000 \
-            --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
-            --batch_size 1 \
-            --accumulate_grad_batches 2 \
-            --max_epochs 200 --patience 20 --learning_rate 0.0003 \
-            --pearson_loss_weight 0 \
-            --cnv_file "$cnv_path" \
-            --model_params "$MODEL_CONFIG" \
-            --output_dir "${output_dir}_CNV_8M" &
+# BRCA-C9C8D426: Seq only
+mkdir -p tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-C9C8D426/seq_only
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 12 --mem 80G \
+    -J BRCA-C9C8D426_seq \
+    --output tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-C9C8D426/seq_only.log \
+    env PYTHONPATH=src /gpfs/projects/p32700/conda_envs/epifold/bin/python \
+    -m epifold.training.train \
+    --cool_files manuscript/data/TCGA_HiChIP/mcool/BRCA-C9C8D426-A3FD-4455-89A9-768BC01D66A9-X003-S02-B1-T1_H3K27ac.allValidPairs.mcool \
+    --window_size 4_000_000 --resolution 10_000 \
+    --target_normalization log2 --use_fold fold0 \
+    --random_samples_per_epoch 3000 \
+    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+    --batch_size 2 --num_workers 6 --devices 0 --precision bf16-mixed \
+    --compile \
+    --max_epochs 200 --patience 30 --learning_rate 0.0003 \
+    --model_params manuscript/TCGA_HiChIP/epifold_config_v3_4m_10k.yaml \
+    --output_dir tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-C9C8D426/seq_only
 
-    sleep 2
-done
+# BRCA-C9C8D426: Seq + CNV
+mkdir -p tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-C9C8D426/seq_cnv
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 12 --mem 80G \
+    -J BRCA-C9C8D426_cnv \
+    --output tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-C9C8D426/seq_cnv.log \
+    env PYTHONPATH=src /gpfs/projects/p32700/conda_envs/epifold/bin/python \
+    -m epifold.training.train \
+    --cool_files manuscript/data/TCGA_HiChIP/mcool/BRCA-C9C8D426-A3FD-4455-89A9-768BC01D66A9-X003-S02-B1-T1_H3K27ac.allValidPairs.mcool \
+    --cnv_file manuscript/data/TCGA_HiChIP/WGS_ASCAT_CNV_calls/6b20f4a5-91c3-482f-a923-6be878ec942f.wgs.ASCAT.copy_number_variation.seg.txt \
+    --window_size 4_000_000 --resolution 10_000 \
+    --target_normalization log2 --use_fold fold0 \
+    --random_samples_per_epoch 3000 \
+    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+    --batch_size 2 --num_workers 6 --devices 0 --precision bf16-mixed \
+    --compile \
+    --max_epochs 200 --patience 30 --learning_rate 0.0003 \
+    --model_params manuscript/TCGA_HiChIP/epifold_config_v3_4m_10k.yaml \
+    --output_dir tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-C9C8D426/seq_cnv
 
-echo "All training jobs submitted!"
+# BRCA-DD69EDE9: Seq only
+mkdir -p tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-DD69EDE9/seq_only
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 12 --mem 80G \
+    -J BRCA-DD69EDE9_seq \
+    --output tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-DD69EDE9/seq_only.log \
+    env PYTHONPATH=src /gpfs/projects/p32700/conda_envs/epifold/bin/python \
+    -m epifold.training.train \
+    --cool_files manuscript/data/TCGA_HiChIP/mcool/BRCA-DD69EDE9-142D-46E2-AA06-58D07D3230FB-X002-S04-B1-T1_H3K27ac.allValidPairs.mcool \
+    --window_size 4_000_000 --resolution 10_000 \
+    --target_normalization log2 --use_fold fold0 \
+    --random_samples_per_epoch 3000 \
+    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+    --batch_size 2 --num_workers 6 --devices 0 --precision bf16-mixed \
+    --compile \
+    --max_epochs 200 --patience 30 --learning_rate 0.0003 \
+    --model_params manuscript/TCGA_HiChIP/epifold_config_v3_4m_10k.yaml \
+    --output_dir tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-DD69EDE9/seq_only
+
+# BRCA-DD69EDE9: Seq + CNV
+mkdir -p tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-DD69EDE9/seq_cnv
+srun -p gengpu -A p32700 -t 2-00:00:00 --gres gpu:a100:1 -c 12 --mem 80G \
+    -J BRCA-DD69EDE9_cnv \
+    --output tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-DD69EDE9/seq_cnv.log \
+    env PYTHONPATH=src /gpfs/projects/p32700/conda_envs/epifold/bin/python \
+    -m epifold.training.train \
+    --cool_files manuscript/data/TCGA_HiChIP/mcool/BRCA-DD69EDE9-142D-46E2-AA06-58D07D3230FB-X002-S04-B1-T1_H3K27ac.allValidPairs.mcool \
+    --cnv_file manuscript/data/TCGA_HiChIP/WGS_ASCAT_CNV_calls/0af39534-c671-4121-8ca6-dbdb27ec78a5.wgs.ASCAT.copy_number_variation.seg.txt \
+    --window_size 4_000_000 --resolution 10_000 \
+    --target_normalization log2 --use_fold fold0 \
+    --random_samples_per_epoch 3000 \
+    --rc_prob 0.5 --shift_prob 1 --max_seq_shift 500 \
+    --batch_size 2 --num_workers 6 --devices 0 --precision bf16-mixed \
+    --compile \
+    --max_epochs 200 --patience 30 --learning_rate 0.0003 \
+    --model_params manuscript/TCGA_HiChIP/epifold_config_v3_4m_10k.yaml \
+    --output_dir tmp/TCGA_HiChIP/models/v3_4M_10K/BRCA-DD69EDE9/seq_cnv
 ```
 
 ## Interval Generation for Evaluation
