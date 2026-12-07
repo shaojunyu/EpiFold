@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "epifold"
+version = "0.1.0"
+description = "Chromatin contact prediction from sequence and genomic tracks"
+requires-python = ">=3.12"
+dynamic = ["dependencies"]
+
+[project.scripts]
+epifold-predict = "epifold.predict:main"
+epifold-train = "epifold.training.train:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["epifold*"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}

@@ -2,7 +2,7 @@
 
 # EpiFold
 
-EpiFold predicts cis and trans chromatin contact maps from DNA sequence and optional genomic tracks. The [manuscript guide](manuscript/README.md) maps each main figure to its workflow and describes the three pretrained cis benchmark models.
+EpiFold predicts cis and trans chromatin contact maps from DNA sequence and optional genomic tracks. The [manuscript guide](manuscript/README.md) maps each main figure to its workflow and describes the pretrained cis models for Figures 1 and 2.
 
 ## Install
 
@@ -11,10 +11,9 @@ From the repository root on Linux, use Python 3.12. The development environment 
 ```bash
 conda create -n epifold python=3.12 -y
 conda activate epifold
-python -m pip install -r requirements.txt
-export PYTHONPATH="$PWD/src"
-python -m epifold.predict --help
-python -m epifold.training.train --help
+python -m pip install -e .
+epifold-predict --help
+epifold-train --help
 ```
 
 ## Predict a test locus
@@ -35,7 +34,37 @@ plt.imsave("hff.png", y[0], cmap="RdBu_r", vmin=-2, vmax=2)
 PY
 ```
 
-To predict directly from coordinates, install hg38 in the genomepy directory used by gReLU. Provide a zero-based, half-open interval of the model's exact input length. For the IMR90 model, supply ATAC followed by CTCF. The CLI applies the transforms recorded in the model config.
+## Run a released model from coordinates
+
+Preserve the Zenodo folder structure under a data directory. For the Figure 2 HFF example below, download `catalog.json`, `models/hff-2m/`, `reference/hg38/`, and the seven HFF bigWigs in `tracks/hff/`. The predictor reads the track order and preprocessing from the model configuration. Coordinates use hg38, start at zero, and exclude the end position.
+
+```bash
+epifold-predict --data-dir data --name hff-2m --region chr11 98000000 100000000 --output hff-2m.npy
+```
+
+The Python API keeps the weights and genomic feature sources in memory for repeated predictions.
+
+```python
+from epifold.inference import Predictor
+
+model = Predictor.from_release("data", "hff-2m", device="cpu")
+contacts = model.predict_region("chr11", 98_000_000, 100_000_000)  # (1, 200, 200)
+```
+
+To reproduce the same Figure 2 map with fewer downloads, use the shared preprocessed array and the 2-Mb weights:
+
+```python
+import numpy as np
+from epifold.inference import Predictor
+
+x = np.load("data/examples/hff-10m/example.npy", mmap_mode="r")
+model = Predictor.from_pretrained("data/models/hff-2m")
+contacts = model.predict(x[:, 4_000_000:6_000_000])
+```
+
+For a preprocessed NumPy array, use `Predictor.from_pretrained("data/models/hff-2m").predict(x)` with shape `(channels, bp)`. To check a released model against the archived manuscript prediction, also download its `examples/<name>/benchmark-reference.npy` and run `python scripts/check_release.py data hff-2m`. Omit the name to check the entire catalog. Add `--device cuda` to use a GPU.
+
+To predict directly from coordinates, pass a local reference with `--fasta` or install hg38 in the genomepy directory used by gReLU. Provide a zero-based, half-open interval of the model's exact input length. For the IMR90 model, supply ATAC followed by CTCF. The CLI applies the transforms recorded in the model config.
 
 ```bash
 python -m epifold.predict --model models/corigami-imr90 \
