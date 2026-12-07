@@ -108,9 +108,11 @@ def main():
             r, _ = pearsonr(pred.flatten(), gt_log.flatten())
 
             pred_raw = 2**pred - 1
-            # Match the 100-kb inter-chromosomal display scale used by
-            # Rao et al. (Cell, 2017) and the single-region plotting script.
-            vmax = 20.0
+            # Ground truth uses the 0--20 display scale used for the
+            # inter-chromosomal contacts. Predictions are typically smoother
+            # and lower-amplitude, so give them an independent 0--10 scale.
+            gt_vmax = 20.0
+            pred_vmax = 10.0
 
             x_ticks = np.arange(0, gt_raw.shape[1], 10)
             x_labels = [f"{s2 / 1e6 + j * res_mb:.0f}" for j in x_ticks]
@@ -126,19 +128,19 @@ def main():
                     cmap="YlOrRd",
                     origin="upper",
                     vmin=0,
-                    vmax=vmax,
+                    vmax=gt_vmax,
                     extent=extent,
                     interpolation="nearest",
                     aspect="equal",
                     rasterized=True,
                 )
                 axes[0].set_title("Ground truth")
-                axes[1].imshow(
+                pred_im = axes[1].imshow(
                     pred_raw,
                     cmap="YlOrRd",
                     origin="upper",
                     vmin=0,
-                    vmax=vmax,
+                    vmax=pred_vmax,
                     extent=extent,
                     interpolation="nearest",
                     aspect="equal",
@@ -154,16 +156,20 @@ def main():
                     f"{c2}:{s2/1e6:g}–{e2/1e6:g} Mb"
                 )
                 fig.suptitle(region_title, fontsize=12, y=0.99)
-                fig.subplots_adjust(left=0.08, right=0.89, bottom=0.13, top=0.87, wspace=0.24)
-                cax = fig.add_axes([0.915, 0.18, 0.018, 0.62])
-                colorbar = fig.colorbar(im, cax=cax)
-                colorbar.set_label("Contact count")
-                colorbar.set_ticks([0, 5, 10, 15, 20])
+                fig.subplots_adjust(left=0.08, right=0.84, bottom=0.13, top=0.87, wspace=0.24)
+                gt_cax = fig.add_axes([0.865, 0.18, 0.015, 0.62])
+                gt_colorbar = fig.colorbar(im, cax=gt_cax)
+                gt_colorbar.set_label("Ground-truth contact count")
+                gt_colorbar.set_ticks([0, 5, 10, 15, 20])
+                pred_cax = fig.add_axes([0.935, 0.18, 0.015, 0.62])
+                pred_colorbar = fig.colorbar(pred_im, cax=pred_cax)
+                pred_colorbar.set_label("Predicted contact count")
+                pred_colorbar.set_ticks([0, 5, 10])
             else:
                 fig, axes = plt.subplots(1, 3, figsize=(18, 6))
 
                 ax = axes[0]
-                im = ax.imshow(gt_raw, cmap="YlOrRd", origin="upper", vmin=0, vmax=vmax)
+                im = ax.imshow(gt_raw, cmap="YlOrRd", origin="upper", vmin=0, vmax=gt_vmax)
                 ax.set_title("Ground Truth (raw counts)")
                 ax.set_xticks(x_ticks); ax.set_xticklabels(x_labels)
                 ax.set_yticks(y_ticks); ax.set_yticklabels(y_labels)
@@ -171,7 +177,7 @@ def main():
                 plt.colorbar(im, ax=ax, label="raw read count")
 
                 ax = axes[1]
-                im = ax.imshow(pred_raw, cmap="YlOrRd", origin="upper", vmin=0, vmax=vmax)
+                im = ax.imshow(pred_raw, cmap="YlOrRd", origin="upper", vmin=0, vmax=pred_vmax)
                 ax.set_title(f"Prediction (pearson={r:.3f})")
                 ax.set_xticks(x_ticks); ax.set_xticklabels(x_labels)
                 ax.set_yticks(y_ticks); ax.set_yticklabels(y_labels)

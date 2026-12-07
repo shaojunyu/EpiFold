@@ -1,0 +1,53 @@
+# Final EpiFold inter-chromosomal configuration with bidirectional
+# cross-attention and explicit pairwise interaction channels.
+
+embedding_dim: 96
+overlap_size: 0
+
+inter_pos_emb_dim: 32
+inter_pos_emb_add_dim: 96
+inter_max_bins: 128
+inter_cross_attn_n_blocks: 2
+inter_cross_attn_n_heads: 8
+inter_cross_attn_dropout: 0.05
+inter_cross_attn_ff_dropout: 0.05
+inter_pairwise_interactions: true
+
+encoder_params:
+    n_blocks: 14
+    stem_kernel_size: 11
+    stem_channels: 128
+    channel_init: 96
+    kernel_size: 3
+    norm: True
+    pool_func: max
+    pool_size: 2
+    residual: True
+    act_func: gelu
+    order: ACNDR
+    # Keep the architecture used by the validated inter-chromosomal
+    # checkpoints explicit. These used to come from a separate model default.
+    skip_layers: [5, 8, 11]
+    skip_act_func: gelu
+transformer_params:
+    n_blocks: 4
+    n_heads: 8
+    n_pos_features: 32
+    key_len: 32
+    value_len: 32
+    pos_dropout: 0.01
+    attn_dropout: 0.05
+    ff_dropout: 0.05
+decoder_params:
+    n_blocks: 7
+    stem_channels: 128
+    stem_kernel_size: 3
+    channel_init: 96
+    bottleneck: True
+    kernel_size: 3
+    dilation_mult: 2
+    norm: True
+    residual: True
+    dropout: 0.1
+    act_func: gelu
+    order: ACNDR

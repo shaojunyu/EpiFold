@@ -31,12 +31,12 @@ def test_patch_hotspot_detector_selects_one_compact_patch():
     torch.nn.Module.__init__(module)
     module.train_params = {
         "hotspot_patch_size": 5,
-        "hotspot_background_size": 11,
+        "target_normalization": "log2",
+        "hotspot_min_center_mean": 10.0,
         "hotspot_min_target": 3.4594316,
         "hotspot_min_pixels": 3,
         "hotspot_min_span": 2,
-        "hotspot_donut_enrichment": 0.5,
-        "hotspot_stripe_enrichment": 0.25,
+        "hotspot_cardinal_enrichment": 1.5,
     }
 
     target = torch.full((1, 1, 30, 30), 1.0)
@@ -55,12 +55,12 @@ def test_patch_hotspot_detector_handles_empty_target():
     torch.nn.Module.__init__(module)
     module.train_params = {
         "hotspot_patch_size": 5,
-        "hotspot_background_size": 11,
+        "target_normalization": "log2",
+        "hotspot_min_center_mean": 10.0,
         "hotspot_min_target": 3.4594316,
         "hotspot_min_pixels": 3,
         "hotspot_min_span": 2,
-        "hotspot_donut_enrichment": 0.5,
-        "hotspot_stripe_enrichment": 0.25,
+        "hotspot_cardinal_enrichment": 1.5,
     }
 
     mask, centers = module._patch_hotspot_mask(torch.zeros(1, 1, 30, 30))

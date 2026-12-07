@@ -184,10 +184,11 @@ class EpiFoldLightning(pl.LightningModule):
     def _patch_hotspot_mask(self, target):
         """Detect compact enriched 2D target patches for hotspot supervision.
 
-        Detection is deliberately performed on a detached float32 target. A
-        candidate patch must contain several strong pixels spanning both axes,
-        and its mean must exceed donut, horizontal, and vertical backgrounds.
-        Non-maximum suppression keeps one center per background-sized region.
+        Detection is performed on raw counts reconstructed from the normalized
+        target. A central 5x5 patch must have a mean raw count above the
+        configured floor and be at least 1.5x stronger than each immediately
+        adjacent 5x5 patch (up, down, left, and right). Non-maximum
+        suppression keeps one representative per nearby hotspot.
         """
         import torch.nn.functional as F
 
@@ -198,13 +199,8 @@ class EpiFoldLightning(pl.LightningModule):
                 f"got {tuple(target.shape)}"
             )
         patch_size = int(self.train_params.get("hotspot_patch_size", 5))
-        background_size = int(self.train_params.get("hotspot_background_size", 11))
         if patch_size < 3 or patch_size % 2 == 0:
             raise ValueError("hotspot_patch_size must be an odd integer >= 3")
-        if background_size <= patch_size or background_size % 2 == 0:
-            raise ValueError(
-                "hotspot_background_size must be odd and larger than hotspot_patch_size"
-            )
         min_target = self.train_params.get("hotspot_min_target")
         if min_target is None:
             raise ValueError(
@@ -212,36 +208,48 @@ class EpiFoldLightning(pl.LightningModule):
             )
 
         batch, tasks, height, width = target.shape
-        if height < background_size or width < background_size:
+        context_size = patch_size * 3
+        if height < context_size or width < context_size:
             return torch.zeros_like(target, dtype=torch.bool), target.new_zeros(())
         flat = target.reshape(batch * tasks, 1, height, width)
-        unfolded = F.unfold(flat, kernel_size=background_size)
-        valid_h = height - background_size + 1
-        valid_w = width - background_size + 1
-        patches = unfolded.reshape(batch * tasks, background_size, background_size, -1)
-        offset = (background_size - patch_size) // 2
-        stop = offset + patch_size
-        center = patches[:, offset:stop, offset:stop, :]
-        center_mean = center.mean(dim=(1, 2))
+        if self.train_params.get("target_normalization") == "log2":
+            raw_flat = torch.exp2(flat).sub(1).clamp_min(0)
+            min_raw_count = float(2 ** float(min_target) - 1)
+        else:
+            raw_flat = flat.clamp_min(0)
+            min_raw_count = float(min_target)
 
-        spatial = torch.ones(
-            (background_size, background_size),
-            dtype=torch.bool,
-            device=target.device,
+        log_patches = F.unfold(flat, kernel_size=context_size).reshape(
+            batch * tasks, context_size, context_size, -1
         )
-        spatial[offset:stop, offset:stop] = False
-        donut_background = patches[:, spatial, :].median(dim=1).values
+        raw_patches = F.unfold(raw_flat, kernel_size=context_size).reshape(
+            batch * tasks, context_size, context_size, -1
+        )
+        valid_h = height - context_size + 1
+        valid_w = width - context_size + 1
+        offset = patch_size
+        stop = offset + patch_size
+        center = log_patches[:, offset:stop, offset:stop, :]
+        center_raw = raw_patches[:, offset:stop, offset:stop, :]
+        center_raw_mean = center_raw.mean(dim=(1, 2))
+        cardinal_raw_means = torch.stack(
+            (
+                raw_patches[:, :patch_size, offset:stop, :].mean(dim=(1, 2)),
+                raw_patches[:, stop:, offset:stop, :].mean(dim=(1, 2)),
+                raw_patches[:, offset:stop, :patch_size, :].mean(dim=(1, 2)),
+                raw_patches[:, offset:stop, stop:, :].mean(dim=(1, 2)),
+            ),
+            dim=1,
+        )
+        max_cardinal_raw_mean = cardinal_raw_means.max(dim=1).values
+        cardinal_enrichment = float(
+            self.train_params.get("hotspot_cardinal_enrichment", 1.5)
+        )
+        min_center_mean = float(
+            self.train_params.get("hotspot_min_center_mean", 10.0)
+        )
 
-        horizontal_mask = torch.zeros_like(spatial)
-        horizontal_mask[offset:stop, :] = True
-        horizontal_mask[offset:stop, offset:stop] = False
-        vertical_mask = torch.zeros_like(spatial)
-        vertical_mask[:, offset:stop] = True
-        vertical_mask[offset:stop, offset:stop] = False
-        horizontal_background = patches[:, horizontal_mask, :].median(dim=1).values
-        vertical_background = patches[:, vertical_mask, :].median(dim=1).values
-
-        strong = center >= float(min_target)
+        strong = center_raw >= min_raw_count
         strong_count = strong.sum(dim=(1, 2))
         strong_rows = strong.any(dim=2).sum(dim=1)
         strong_cols = strong.any(dim=1).sum(dim=1)
@@ -254,9 +262,6 @@ class EpiFoldLightning(pl.LightningModule):
         ]
         center_peak = center3.amax(dim=(1, 2))
 
-        donut_enrichment = center_mean - donut_background
-        horizontal_enrichment = center_mean - horizontal_background
-        vertical_enrichment = center_mean - vertical_background
         min_pixels = int(self.train_params.get("hotspot_min_pixels", 3))
         min_span = int(self.train_params.get("hotspot_min_span", 2))
         candidate = (
@@ -264,39 +269,29 @@ class EpiFoldLightning(pl.LightningModule):
             & (strong_count >= min_pixels)
             & (strong_rows >= min_span)
             & (strong_cols >= min_span)
-            & (
-                donut_enrichment
-                >= float(self.train_params.get("hotspot_donut_enrichment", 0.5))
-            )
-            & (
-                horizontal_enrichment
-                >= float(self.train_params.get("hotspot_stripe_enrichment", 0.25))
-            )
-            & (
-                vertical_enrichment
-                >= float(self.train_params.get("hotspot_stripe_enrichment", 0.25))
-            )
+            & (center_raw_mean >= min_center_mean)
+            & (center_raw_mean >= cardinal_enrichment * max_cardinal_raw_mean)
         )
 
         score = torch.where(
             candidate,
-            donut_enrichment,
-            torch.full_like(donut_enrichment, -torch.inf),
+            center_raw_mean / max_cardinal_raw_mean.clamp_min(1e-6),
+            torch.full_like(center_raw_mean, -torch.inf),
         ).reshape(batch * tasks, 1, valid_h, valid_w)
         local_max = F.max_pool2d(
             score,
-            kernel_size=background_size,
+            kernel_size=patch_size * 2 + 1,
             stride=1,
-            padding=background_size // 2,
+            padding=patch_size,
         )
         centers_valid = candidate.reshape_as(score) & (score == local_max)
         centers = F.pad(
             centers_valid,
             (
-                background_size // 2,
-                background_size // 2,
-                background_size // 2,
-                background_size // 2,
+                context_size // 2,
+                context_size // 2,
+                context_size // 2,
+                context_size // 2,
             ),
         )
         patch_mask = F.max_pool2d(
@@ -306,7 +301,27 @@ class EpiFoldLightning(pl.LightningModule):
 
     def _compute_loss(self, y_hat, y, prefix):
         # 1. MSE Loss
-        mse_loss = self.loss(y_hat, y)
+        signal_loss_weights = self.train_params.get("signal_loss_weights")
+        if signal_loss_weights is None:
+            mse_loss = self.loss(y_hat, y)
+        else:
+            if len(signal_loss_weights) != 4:
+                raise ValueError("signal_loss_weights must contain exactly four values")
+            # Targets use log2(raw count + 1). Bins: <5, 5-9, 10-19, >=20.
+            boundaries = y.new_tensor([2.5849625, 3.4594316, 4.3923174])
+            weights = y.new_tensor(signal_loss_weights)
+            bins = torch.bucketize(y.detach().float(), boundaries, right=True)
+            pixel_weights = weights[bins]
+            mse_loss = ((y_hat.float() - y.float()).square() * pixel_weights).mean()
+            self.log(
+                f"{prefix}_mean_signal_weight",
+                pixel_weights.mean(),
+                on_step=(prefix == "train"),
+                on_epoch=True,
+                prog_bar=False,
+                logger=True,
+                sync_dist=True,
+            )
         total_loss = mse_loss
 
         pearson_weight = self.train_params.get("pearson_loss_weight", 0.0)
@@ -611,7 +626,8 @@ class EpiFoldLightning(pl.LightningModule):
             strategy = "auto"
 
         trainer = pl.Trainer(
-            devices=self.train_params["devices"],
+            devices=1 if n_devices == "cpu" else n_devices,
+            accelerator="cpu" if n_devices == "cpu" else "auto",
             precision=self.train_params.get("precision", "32-true"),
             max_epochs=self.train_params["max_epochs"],
             gradient_clip_val=self.train_params.get("gradient_clip_val", None),
@@ -631,7 +647,7 @@ class EpiFoldLightning(pl.LightningModule):
                 pin_memory=True,
                 num_workers=self.train_params["num_workers"],
                 sampler=stratified_sampler,
-                persistent_workers=True,
+                persistent_workers=self.train_params["num_workers"] > 0,
                 drop_last=True,
             )
         elif self.train_params.get("train_sampler_size", None) is not None:
@@ -647,7 +663,7 @@ class EpiFoldLightning(pl.LightningModule):
                 num_workers=self.train_params["num_workers"],
                 sampler=sampler,
                 # prefetch_factor=1,
-                persistent_workers=True,
+                persistent_workers=self.train_params["num_workers"] > 0,
                 drop_last=True,
             )
         else:
@@ -658,7 +674,7 @@ class EpiFoldLightning(pl.LightningModule):
                 pin_memory=True,
                 num_workers=self.train_params["num_workers"],
                 # prefetch_factor=1,
-                persistent_workers=True,
+                persistent_workers=self.train_params["num_workers"] > 0,
                 drop_last=True,
             )
         val_loader = DataLoader(
@@ -668,7 +684,7 @@ class EpiFoldLightning(pl.LightningModule):
             num_workers=self.train_params["num_workers"],
             sampler=distributed_val_sampler,
             # prefetch_factor=1,
-            persistent_workers=True,
+            persistent_workers=self.train_params["num_workers"] > 0,
         )
         trainer.fit(
             model=self, train_dataloaders=train_loader, val_dataloaders=val_loader

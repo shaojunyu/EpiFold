@@ -13,7 +13,7 @@ comparison with C.Origami, crop the central `256 x 256` prediction; no
 interpolation is needed.
 
 Run all commands from the repository root with
-`/gpfs/projects/p32700/conda_envs/epifold/bin/python` and `PYTHONPATH=src`.
+`python` and `PYTHONPATH=src`.
 
 ## Exact C.Origami alignment
 
@@ -78,7 +78,7 @@ coordinates and released C.Origami predictions are under `results/`.
 ```bash
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
 PYTHONPATH=src \
-/gpfs/projects/p32700/conda_envs/epifold/bin/python \
+python \
 -m epifold.training.train \
   --cool_files tmp/corigami/data/4DNFIJTOIGOI.mcool \
   --target_normalization corigami \
@@ -106,7 +106,7 @@ crop. Its central C.Origami-matched region is `[384:640, 384:640]`.
 ```bash
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
 PYTHONPATH=src \
-/gpfs/projects/p32700/conda_envs/epifold/bin/python \
+python \
 -m epifold.training.train \
   --cool_files tmp/corigami/data/4DNFIJTOIGOI.mcool \
   --target_normalization corigami \
@@ -134,7 +134,7 @@ crop.
 ```bash
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
 PYTHONPATH=src \
-/gpfs/projects/p32700/conda_envs/epifold/bin/python \
+python \
 -m epifold.training.train \
   --cool_files tmp/corigami/data/4DNFIJTOIGOI.mcool \
   --target_normalization corigami \

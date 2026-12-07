@@ -12,7 +12,7 @@ models. This gives four trained instances in total. Each model uses DNA plus
 the corresponding Orca auxiliary tracks: 22 HFF features or 32 H1ESC features.
 
 Run all commands from the repository root with
-`/gpfs/projects/p32700/conda_envs/epifold/bin/python` and `PYTHONPATH=src`.
+`python` and `PYTHONPATH=src`.
 
 ## Model definitions
 
@@ -73,7 +73,7 @@ global observed/expected normalization using the corresponding expected array.
 ```bash
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
 PYTHONPATH=src \
-/gpfs/projects/p32700/conda_envs/epifold/bin/python \
+python \
 -m epifold.training.train \
   --cool_files tmp/orca/data/resources/4DNFI643OYP9.rebinned.mcool \
   --target_normalization orca \
@@ -98,7 +98,7 @@ PYTHONPATH=src \
 ```bash
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
 PYTHONPATH=src \
-/gpfs/projects/p32700/conda_envs/epifold/bin/python \
+python \
 -m epifold.training.train \
   --cool_files tmp/orca/data/resources/4DNFI9GMP2J8.rebinned.mcool \
   --target_normalization orca \
@@ -128,7 +128,7 @@ training-time crop is applied.
 ```bash
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
 PYTHONPATH=src \
-/gpfs/projects/p32700/conda_envs/epifold/bin/python \
+python \
 -m epifold.training.train \
   --cool_files tmp/orca/data/resources/4DNFI643OYP9.rebinned.mcool \
   --target_normalization orca \
@@ -153,7 +153,7 @@ PYTHONPATH=src \
 ```bash
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
 PYTHONPATH=src \
-/gpfs/projects/p32700/conda_envs/epifold/bin/python \
+python \
 -m epifold.training.train \
   --cool_files tmp/orca/data/resources/4DNFI9GMP2J8.rebinned.mcool \
   --target_normalization orca \

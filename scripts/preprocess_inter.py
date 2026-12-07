@@ -24,6 +24,8 @@ from collections import defaultdict
 import cooler
 import numpy as np
 import pandas as pd
+from joblib import Parallel, delayed
+from scipy.ndimage import maximum_filter, uniform_filter
 
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
@@ -141,6 +143,38 @@ def parse_args() -> argparse.Namespace:
         required=True,
         help="Output directory for interval CSVs.",
     )
+    p.add_argument(
+        "--detect_hotspots",
+        action="store_true",
+        help="Detect compact 5x5 hotspots after generating interval splits.",
+    )
+    p.add_argument("--hotspot_patch_size", type=int, default=5)
+    p.add_argument(
+        "--hotspot_cardinal_enrichment",
+        type=float,
+        default=1.5,
+        help="Required center/background ratio for all four cardinal 5x5 neighbors.",
+    )
+    p.add_argument(
+        "--hotspot_min_raw_count",
+        type=float,
+        default=10.0,
+        help="Raw-count threshold used to require a compact high-signal patch.",
+    )
+    p.add_argument(
+        "--hotspot_min_center_mean",
+        type=float,
+        default=10.0,
+        help="Minimum raw-count mean for the central 5x5 patch.",
+    )
+    p.add_argument("--hotspot_min_pixels", type=int, default=3)
+    p.add_argument("--hotspot_min_span", type=int, default=2)
+    p.add_argument(
+        "--hotspot_n_jobs",
+        type=int,
+        default=1,
+        help="Number of joblib workers for hotspot detection.",
+    )
     return p.parse_args()
 
 
@@ -185,70 +219,61 @@ def compute_block_signals(
         capped = np.minimum(raw_blocks, max_block_per_chrom[ch])
         bin_blocks[mask] = capped
 
-    # Read all pixels
+    # Read all pixels.  This is the only full-cooler pass.  Keep chromosome
+    # and block labels numeric so the subsequent aggregation stays vectorized
+    # even for whole-autosome scans (the previous Python defaultdict loop was
+    # prohibitively slow on tens of millions of pixels).
     logger.info("Reading pixels...")
     pixels = clr.pixels()[:]
     bin1 = pixels["bin1_id"].values
     bin2 = pixels["bin2_id"].values
-    counts = pixels["count"].values
+    counts = pixels["count"].values.astype(np.float64, copy=False)
     del pixels
 
-    # Map bins to chromosomes
-    chrom1 = bin_chroms[bin1]
-    chrom2 = bin_chroms[bin2]
-
-    # Filter: inter-chromosomal only
-    mask_inter = chrom1 != chrom2
-    # Filter: both chromosomes in our list
-    chrom_set = set(chrom_names)
-    mask_chrom = np.array(
-        [c1 in chrom_set and c2 in chrom_set for c1, c2 in zip(chrom1, chrom2)]
+    chrom_code = np.full(len(bin_chroms), -1, dtype=np.int16)
+    for code, chrom in enumerate(chrom_names):
+        chrom_code[bin_chroms == chrom] = code
+    chrom1_code = chrom_code[bin1]
+    chrom2_code = chrom_code[bin2]
+    mask = (
+        (chrom1_code >= 0)
+        & (chrom2_code >= 0)
+        & (chrom1_code != chrom2_code)
     )
-    mask = mask_inter & mask_chrom
-
-    bin1_m = bin1[mask]
-    bin2_m = bin2[mask]
+    c1 = chrom1_code[mask].astype(np.int64, copy=False)
+    c2 = chrom2_code[mask].astype(np.int64, copy=False)
+    b1 = bin_blocks[bin1[mask]].astype(np.int64, copy=False)
+    b2 = bin_blocks[bin2[mask]].astype(np.int64, copy=False)
     counts_m = counts[mask]
-    chrom1_m = chrom1[mask]
-    chrom2_m = chrom2[mask]
-    del bin1, bin2, counts, chrom1, chrom2
+    del bin1, bin2, counts, chrom1_code, chrom2_code, chrom_code
 
     logger.info(f"Inter-chromosomal pixels: {len(counts_m):,}")
-
-    # Map bins to block indices
-    block1 = bin_blocks[bin1_m]
-    block2 = bin_blocks[bin2_m]
-
-    # Aggregate by block pair
-    logger.info("Aggregating signal per block pair...")
-    block_signal = defaultdict(int)
-    for c1, b1, c2, b2, cnt in zip(chrom1_m, block1, chrom2_m, block2, counts_m):
-        # Canonical key: sorted by chrom then block
-        if (c1, b1) <= (c2, b2):
-            key = (c1, b1, c2, b2)
-        else:
-            key = (c2, b2, c1, b1)
-        block_signal[key] += cnt
-
-    # Convert to DataFrame
+    logger.info("Aggregating signal per block pair (vectorized)...")
+    swap = (c1 > c2) | ((c1 == c2) & (b1 > b2))
+    c1, c2 = np.where(swap, c2, c1), np.where(swap, c1, c2)
+    b1, b2 = np.where(swap, b2, b1), np.where(swap, b1, b2)
+    stride = max(max_block_per_chrom.values()) + 1
+    n_chroms = len(chrom_names)
+    keys = (((c1 * stride + b1) * n_chroms + c2) * stride + b2).astype(np.int64)
+    sums = np.bincount(keys, weights=counts_m)
+    nonzero = np.flatnonzero(sums)
+    b2_out = nonzero % stride
+    tmp = nonzero // stride
+    c2_out = tmp % n_chroms
+    tmp //= n_chroms
+    b1_out = tmp % stride
+    c1_out = tmp // stride
     rows = []
-    for (c1, b1, c2, b2), signal in block_signal.items():
-        s1 = int(b1) * block_size
-        e1 = min(s1 + block_size, chrom_sizes[c1])
-        s2 = int(b2) * block_size
-        e2 = min(s2 + block_size, chrom_sizes[c2])
-        rows.append(
-            {
-                "chrom1": c1,
-                "start1": s1,
-                "end1": e1,
-                "chrom2": c2,
-                "start2": s2,
-                "end2": e2,
-                "signal": signal,
-            }
-        )
-
+    for c1_idx, b1_idx, c2_idx, b2_idx, signal in zip(
+        c1_out, b1_out, c2_out, b2_out, sums[nonzero]
+    ):
+        c1_name, c2_name = chrom_names[int(c1_idx)], chrom_names[int(c2_idx)]
+        s1, s2 = int(b1_idx) * block_size, int(b2_idx) * block_size
+        rows.append({
+            "chrom1": c1_name, "start1": s1, "end1": min(s1 + block_size, chrom_sizes[c1_name]),
+            "chrom2": c2_name, "start2": s2, "end2": min(s2 + block_size, chrom_sizes[c2_name]),
+            "signal": int(round(signal)),
+        })
     df = pd.DataFrame(rows)
     logger.info(f"Total block pairs with signal: {len(df):,}")
     return df
@@ -387,6 +412,129 @@ def _log_split_stats(df: pd.DataFrame) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Compact hotspot detection
+# ---------------------------------------------------------------------------
+
+
+def detect_cardinal_hotspots(
+    cool_uri: str,
+    intervals: pd.DataFrame,
+    resolution: int,
+    patch_size: int = 5,
+    cardinal_enrichment: float = 1.5,
+    min_raw_count: float = 10.0,
+    min_center_mean: float = 10.0,
+    min_pixels: int = 3,
+    min_span: int = 2,
+    n_jobs: int = 1,
+) -> pd.DataFrame:
+    """Find compact 5x5 hotspots relative to four cardinal neighbors.
+
+    A candidate's raw-count mean in the central 5x5 patch must be at least
+    ``cardinal_enrichment`` times the mean of *each* immediately adjacent
+    5x5 patch (up, down, left and right).  A local maximum filter retains one
+    representative per nearby hotspot.  Minimum raw-signal requirements avoid
+    treating weak sampling noise as a hotspot.
+    """
+    if patch_size < 3 or patch_size % 2 == 0:
+        raise ValueError("hotspot_patch_size must be an odd integer >= 3")
+    if cardinal_enrichment <= 1:
+        raise ValueError("hotspot_cardinal_enrichment must be > 1")
+
+    required = {"chrom1", "start1", "end1", "chrom2", "start2", "end2"}
+    missing = required.difference(intervals.columns)
+    if missing:
+        raise ValueError(f"Intervals missing columns: {sorted(missing)}")
+
+    def _scan_interval(row: dict) -> list[dict]:
+        clr = cooler.Cooler(cool_uri)
+        raw = clr.matrix(balance=False).fetch(
+            f"{row['chrom1']}:{row['start1']}-{row['end1']}",
+            f"{row['chrom2']}:{row['start2']}-{row['end2']}",
+        ).astype(np.float32)
+        context = patch_size * 3
+        if raw.shape[0] < context or raw.shape[1] < context:
+            return []
+
+        mean = uniform_filter(raw, size=patch_size, mode="nearest")
+        strong = raw >= min_raw_count
+        strong_count = np.rint(
+            uniform_filter(strong.astype(np.float32), size=patch_size, mode="nearest")
+            * patch_size**2
+        ).astype(np.int16)
+        half_context = context // 2
+        core = mean[half_context:-half_context, half_context:-half_context]
+        cardinal = (
+            mean[
+                half_context - patch_size : -half_context - patch_size,
+                half_context:-half_context,
+            ],
+            mean[
+                half_context + patch_size : raw.shape[0] - half_context + patch_size,
+                half_context:-half_context,
+            ],
+            mean[
+                half_context:-half_context,
+                half_context - patch_size : -half_context - patch_size,
+            ],
+            mean[
+                half_context:-half_context,
+                half_context + patch_size : raw.shape[1] - half_context + patch_size,
+            ],
+        )
+        max_cardinal = np.maximum.reduce(cardinal)
+        ratio = core / np.maximum(max_cardinal, 1e-6)
+        candidate = (
+            (core >= min_center_mean)
+            & (ratio >= cardinal_enrichment)
+            & (strong_count[half_context:-half_context, half_context:-half_context] >= min_pixels)
+        )
+        # One candidate per local 11x11 neighborhood when patch_size=5.
+        nms_size = patch_size * 2 + 1
+        local_max = ratio >= maximum_filter(ratio, size=nms_size, mode="nearest")
+        ys, xs = np.where(candidate & local_max)
+        hits = []
+        for y0, x0 in zip(ys, xs):
+            y, x = int(y0 + half_context), int(x0 + half_context)
+            patch = raw[y - patch_size // 2 : y + patch_size // 2 + 1,
+                        x - patch_size // 2 : x + patch_size // 2 + 1]
+            patch_strong = patch >= min_raw_count
+            if (
+                patch_strong.any(axis=1).sum() < min_span
+                or patch_strong.any(axis=0).sum() < min_span
+            ):
+                continue
+            hit = {
+                key: row[key]
+                for key in ("chrom1", "start1", "end1", "chrom2", "start2", "end2", "split")
+                if key in row
+            }
+            hit.update(
+                hotspot_row_bp=int(row["start1"] + y * resolution),
+                hotspot_col_bp=int(row["start2"] + x * resolution),
+                cardinal_ratio=float(ratio[y0, x0]),
+                center_mean_raw_5x5=float(core[y0, x0]),
+                max_cardinal_mean_raw_5x5=float(max_cardinal[y0, x0]),
+                max_raw_5x5=int(patch.max()),
+                n_raw_ge_threshold_5x5=int(patch_strong.sum()),
+            )
+            hits.append(hit)
+        return hits
+
+    records = intervals.to_dict("records")
+    chunks = Parallel(n_jobs=n_jobs, backend="loky", batch_size=8)(
+        delayed(_scan_interval)(row) for row in records
+    )
+    columns = [
+        "chrom1", "start1", "end1", "chrom2", "start2", "end2", "split",
+        "hotspot_row_bp", "hotspot_col_bp", "cardinal_ratio",
+        "center_mean_raw_5x5", "max_cardinal_mean_raw_5x5", "max_raw_5x5",
+        "n_raw_ge_threshold_5x5",
+    ]
+    return pd.DataFrame([hit for chunk in chunks for hit in chunk], columns=columns)
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -395,10 +543,12 @@ def main():
     args = parse_args()
 
     # Open cooler
-    if args.cool_file.endswith(".mcool"):
-        clr = cooler.Cooler(f"{args.cool_file}::resolutions/{args.resolution}")
-    else:
-        clr = cooler.Cooler(args.cool_file)
+    cool_uri = (
+        f"{args.cool_file}::resolutions/{args.resolution}"
+        if args.cool_file.endswith(".mcool")
+        else args.cool_file
+    )
+    clr = cooler.Cooler(cool_uri)
 
     # Determine chromosomes
     chrom_names = list(HG38_CHROM_SIZES.keys())
@@ -454,7 +604,95 @@ def main():
     df.to_csv(full_path, index=False)
     logger.info(f"\nSaved full signal map: {full_path}")
 
-    # Save per-split CSVs
+    if args.detect_hotspots:
+        logger.info(
+            "Detecting 5x5 hotspots: center >= %.3gx each cardinal neighbor; "
+            "min center mean %.3g; min raw count %.3g; workers=%d",
+            args.hotspot_cardinal_enrichment,
+            args.hotspot_min_center_mean,
+            args.hotspot_min_raw_count,
+            args.hotspot_n_jobs,
+        )
+        hotspots = detect_cardinal_hotspots(
+            cool_uri=cool_uri,
+            intervals=df,
+            resolution=args.resolution,
+            patch_size=args.hotspot_patch_size,
+            cardinal_enrichment=args.hotspot_cardinal_enrichment,
+            min_raw_count=args.hotspot_min_raw_count,
+            min_center_mean=args.hotspot_min_center_mean,
+            min_pixels=args.hotspot_min_pixels,
+            min_span=args.hotspot_min_span,
+            n_jobs=args.hotspot_n_jobs,
+        )
+        hotspots = hotspots.sort_values(
+            ["split", "cardinal_ratio"], ascending=[True, False]
+        ).reset_index(drop=True)
+        hotspots_path = os.path.join(args.output_dir, "hotspots_5x5_cardinal.csv")
+        hotspots.to_csv(hotspots_path, index=False)
+        interval_keys = ["chrom1", "start1", "end1", "chrom2", "start2", "end2", "split"]
+        interval_summary = (
+            hotspots.groupby(interval_keys, as_index=False)
+            .agg(
+                n_hotspots=("cardinal_ratio", "size"),
+                best_cardinal_ratio=("cardinal_ratio", "max"),
+                center_mean_raw_5x5=("center_mean_raw_5x5", "max"),
+                max_raw_5x5=("max_raw_5x5", "max"),
+            )
+            .sort_values(["split", "best_cardinal_ratio"], ascending=[True, False])
+        )
+        interval_summary.to_csv(
+            os.path.join(args.output_dir, "hotspots_5x5_cardinal_interval_summary.csv"),
+            index=False,
+        )
+        hotspot_summary = pd.concat(
+            [
+                hotspots.groupby("split").size().rename("n_hotspots"),
+                interval_summary.groupby("split")
+                .size()
+                .rename("n_intervals_with_hotspot"),
+            ],
+            axis=1,
+        ).reindex(["train", "val", "test"]).fillna(0).astype(int).reset_index()
+        hotspot_summary.to_csv(
+            os.path.join(args.output_dir, "hotspots_5x5_cardinal_summary.csv"), index=False
+        )
+
+        centers = hotspots.assign(
+            hotspot_center_bp=(
+                hotspots["hotspot_row_bp"].astype(int).astype(str)
+                + ":"
+                + hotspots["hotspot_col_bp"].astype(int).astype(str)
+            )
+        )
+        center_strings = (
+            centers.sort_values("cardinal_ratio", ascending=False)
+            .groupby(interval_keys, as_index=False)
+            .agg(hotspot_centers_bp=("hotspot_center_bp", ";".join))
+        )
+        annotations = interval_summary.merge(center_strings, on=interval_keys, how="left").rename(
+            columns={
+                "n_hotspots": "hotspot_count",
+                "best_cardinal_ratio": "hotspot_best_cardinal_ratio",
+                "center_mean_raw_5x5": "hotspot_best_center_mean_raw_5x5",
+                "max_raw_5x5": "hotspot_max_raw_5x5",
+            }
+        )
+        df = df.merge(annotations, on=interval_keys, how="left")
+        df["hotspot_count"] = df["hotspot_count"].fillna(0).astype(int)
+        df["has_hotspot"] = (df["hotspot_count"] > 0).astype(int)
+        for column in (
+            "hotspot_best_cardinal_ratio",
+            "hotspot_best_center_mean_raw_5x5",
+            "hotspot_max_raw_5x5",
+        ):
+            df[column] = df[column].fillna(0)
+        df["hotspot_centers_bp"] = df["hotspot_centers_bp"].fillna("")
+        logger.info("Saved hotspots: %s (%d total)", hotspots_path, len(hotspots))
+        logger.info("%s", hotspot_summary.to_string(index=False))
+
+    # Save per-split CSVs. With --detect_hotspots these files carry the
+    # per-window annotations needed by downstream mixed sampling.
     for split in ["train", "val", "test"]:
         split_df = df[df["split"] == split].reset_index(drop=True)
         split_path = os.path.join(args.output_dir, f"{split}.csv")

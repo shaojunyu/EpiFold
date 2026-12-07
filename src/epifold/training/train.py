@@ -314,6 +314,14 @@ _DEFAULT_MODEL_PARAMS = dict(
 )
 
 
+def _training_devices(value):
+    if value == "cpu" or (value == "auto" and not torch.cuda.is_available()):
+        return "cpu"
+    if value == "auto":
+        return list(range(torch.cuda.device_count()))
+    return [int(device) for device in value.split(",")]
+
+
 def build_model(
     args: Namespace,
     train_ds: ChromatinInteractionDataset,
@@ -322,11 +330,7 @@ def build_model(
 ):
     """Create the EpiFoldLightning module."""
 
-    # Resolve GPU devices
-    if args.devices == "auto":
-        devices = list(range(torch.cuda.device_count()))
-    else:
-        devices = [int(x) for x in args.devices.replace(" ", "").split(",")]
+    devices = _training_devices(args.devices)
     logger.info("Using devices: %s", devices)
 
     # Data params (metadata stored in checkpoint)
@@ -339,6 +343,7 @@ def build_model(
         bw_files=args.bw_files,
         bw_transforms=args.bw_transforms,
         cnv_file=args.cnv_file,
+        cnv_log_transform=args.cnv_log_transform,
         target_crop_size=args.target_crop_size,
         target_normalization=args.target_normalization,
         target_min_clip=args.target_min_clip,
@@ -361,6 +366,9 @@ def build_model(
         intervals_file=args.intervals_file,
         random_samples_per_epoch=args.random_samples_per_epoch,
         seed=args.seed,
+        init_checkpoint=(
+            os.path.abspath(args.init_checkpoint) if args.init_checkpoint else None
+        ),
     )
 
     model_params = dict(
@@ -390,16 +398,20 @@ def build_model(
         gradient_clip_val=args.gradient_clip_val,
         accumulate_grad_batches=args.accumulate_grad_batches,
         pearson_loss_weight=args.pearson_loss_weight,
+        signal_loss_weights=args.signal_loss_weights,
         hotspot_loss_weight=args.hotspot_loss_weight,
         hotspot_quantile=args.hotspot_quantile,
         hotspot_min_target=args.hotspot_min_target,
         hotspot_mode=args.hotspot_mode,
         hotspot_patch_size=args.hotspot_patch_size,
+        hotspot_cardinal_enrichment=args.hotspot_cardinal_enrichment,
+        hotspot_min_center_mean=args.hotspot_min_center_mean,
         hotspot_background_size=args.hotspot_background_size,
         hotspot_min_pixels=args.hotspot_min_pixels,
         hotspot_min_span=args.hotspot_min_span,
         hotspot_donut_enrichment=args.hotspot_donut_enrichment,
         hotspot_stripe_enrichment=args.hotspot_stripe_enrichment,
+        target_normalization=args.target_normalization,
         compile_model=args.compile_model,
         max_epochs=args.max_epochs,
         output_dir=args.output_dir,
@@ -407,6 +419,9 @@ def build_model(
         early_stopping=True,
         patience=args.patience,
         verbose=args.verbose,
+        init_checkpoint=(
+            os.path.abspath(args.init_checkpoint) if args.init_checkpoint else None
+        ),
     )
 
     scheduler_params = dict(
@@ -421,6 +436,20 @@ def build_model(
         train_params=train_params,
         scheduler_params=scheduler_params,
     )
+
+    if args.init_checkpoint:
+        init_checkpoint = os.path.abspath(args.init_checkpoint)
+        logger.info("Initializing model weights from %s", init_checkpoint)
+        checkpoint = torch.load(
+            init_checkpoint,
+            map_location="cpu",
+            weights_only=False,
+        )
+        state_dict = checkpoint.get("state_dict", checkpoint)
+        if "state_dict" in checkpoint or any(key.startswith("model.") for key in state_dict):
+            lightning_model.load_state_dict(state_dict, strict=True)
+        else:
+            lightning_model.model.load_state_dict(state_dict, strict=True)
 
     return lightning_model, devices
 
@@ -440,11 +469,12 @@ def run_training(args: Namespace) -> None:
     _setup_logging(args.output_dir, local_rank, args.verbose)
     logger.info("Command: %s", " ".join(sys.argv))
     logger.info("Hostname: %s", os.uname().nodename)
-    logger.info(
-        "GPU: %s x %d",
-        torch.cuda.get_device_name(local_rank),
-        torch.cuda.device_count(),
-    )
+    if torch.cuda.is_available():
+        logger.info(
+            "GPU: %s x %d",
+            torch.cuda.get_device_name(local_rank),
+            torch.cuda.device_count(),
+        )
     logger.info("Args: %s", args)
 
     # ---- datasets ----
@@ -613,6 +643,11 @@ def build_inter_datasets(args: Namespace) -> dict:
             rc_prob=args.rc_prob,
             shift_prob=args.shift_prob,
             max_seq_shift=args.max_seq_shift,
+            coordinate_jitter_bp=args.inter_coordinate_jitter_bp,
+            samples_per_epoch=args.inter_samples_per_epoch,
+            hotspot_fraction=args.inter_hotspot_fraction,
+            hard_negative_fraction=args.inter_hard_negative_fraction,
+            hard_negative_min_layer=args.inter_hard_negative_min_layer,
             split_mode="train",
             verbose=args.verbose,
             dataset_name="inter_train",
@@ -666,6 +701,11 @@ def build_inter_datasets(args: Namespace) -> dict:
                 rc_prob=args.rc_prob,
                 shift_prob=args.shift_prob,
                 max_seq_shift=args.max_seq_shift,
+                coordinate_jitter_bp=args.inter_coordinate_jitter_bp,
+                samples_per_epoch=args.inter_samples_per_epoch,
+                hotspot_fraction=args.inter_hotspot_fraction,
+                hard_negative_fraction=args.inter_hard_negative_fraction,
+                hard_negative_min_layer=args.inter_hard_negative_min_layer,
                 train_chroms=train_chroms,
                 val_chroms=val_chroms,
                 test_chroms=test_chroms,
@@ -714,6 +754,7 @@ def build_inter_datasets(args: Namespace) -> dict:
                 rc_prob=args.rc_prob,
                 shift_prob=args.shift_prob,
                 max_seq_shift=args.max_seq_shift,
+                coordinate_jitter_bp=args.inter_coordinate_jitter_bp,
                 random_samples_per_epoch=args.inter_random_samples_per_epoch,
                 random_window_bins=random_window_bins,
                 train_chroms=train_chroms,
@@ -787,11 +828,7 @@ def build_inter_model(
 ):
     """Create the EpiFoldInterLightning module."""
 
-    # Resolve GPU devices
-    if args.devices == "auto":
-        devices = list(range(torch.cuda.device_count()))
-    else:
-        devices = [int(x) for x in args.devices.replace(" ", "").split(",")]
+    devices = _training_devices(args.devices)
     logger.info("Using devices: %s", devices)
 
     # Data params
@@ -803,6 +840,7 @@ def build_inter_model(
         bw_files=args.bw_files,
         bw_transforms=args.bw_transforms,
         cnv_file=args.cnv_file,
+        cnv_log_transform=args.cnv_log_transform,
         target_crop_size=args.target_crop_size,
         target_min_clip=args.target_min_clip,
         target_max_clip=args.target_max_clip,
@@ -853,16 +891,20 @@ def build_inter_model(
         gradient_clip_val=args.gradient_clip_val,
         accumulate_grad_batches=args.accumulate_grad_batches,
         pearson_loss_weight=args.pearson_loss_weight,
+        signal_loss_weights=args.signal_loss_weights,
         hotspot_loss_weight=args.hotspot_loss_weight,
         hotspot_quantile=args.hotspot_quantile,
         hotspot_min_target=args.hotspot_min_target,
         hotspot_mode=args.hotspot_mode,
         hotspot_patch_size=args.hotspot_patch_size,
+        hotspot_cardinal_enrichment=args.hotspot_cardinal_enrichment,
+        hotspot_min_center_mean=args.hotspot_min_center_mean,
         hotspot_background_size=args.hotspot_background_size,
         hotspot_min_pixels=args.hotspot_min_pixels,
         hotspot_min_span=args.hotspot_min_span,
         hotspot_donut_enrichment=args.hotspot_donut_enrichment,
         hotspot_stripe_enrichment=args.hotspot_stripe_enrichment,
+        target_normalization=args.target_normalization,
         compile_model=args.compile_model,
         inter_samples_per_epoch=args.inter_samples_per_epoch,
         seed=args.seed,

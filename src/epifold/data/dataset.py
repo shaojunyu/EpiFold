@@ -230,7 +230,8 @@ class ChromatinInteractionDataset(Dataset):
         # Akita. Raw counts contain no balancing NaNs, which would make
         # random_nan_ratio_threshold ineffective.
         use_balanced = (
-            self.target_source.normalization == "akita" or self.target_source.balance
+            self.target_source.normalization in ("akita", "orca")
+            or self.target_source.balance
         )
         matrix_fetcher = self.target_source.coolers[0].matrix(balance=use_balanced)
 
@@ -399,6 +400,7 @@ class InterChromDataset(Dataset):
         rc_prob: float = 0.0,
         shift_prob: float = 0.0,
         max_seq_shift: int = 0,
+        coordinate_jitter_bp: int = 0,
         # ---- random-interval mode ----
         random_samples_per_epoch: Optional[int] = None,
         random_window_bins: Optional[int] = None,
@@ -406,6 +408,9 @@ class InterChromDataset(Dataset):
         # ---- signal-weighted sampling ----
         samples_per_epoch: Optional[int] = None,
         signal_alpha: float = 0.0,
+        hotspot_fraction: float = 0.0,
+        hard_negative_fraction: float = 0.0,
+        hard_negative_min_layer: int = 8,
         # ---- split control ----
         train_chroms: Optional[list[str]] = None,
         val_chroms: Optional[list[str]] = None,
@@ -436,6 +441,11 @@ class InterChromDataset(Dataset):
         self.rc_prob = rc_prob
         self.shift_prob = shift_prob
         self.max_seq_shift = max_seq_shift
+        if coordinate_jitter_bp < 0:
+            raise ValueError("coordinate_jitter_bp must be non-negative")
+        self.coordinate_jitter_bp = (
+            coordinate_jitter_bp // self.resolution
+        ) * self.resolution
         self.random_samples_per_epoch = random_samples_per_epoch
         self.random_window_bins = random_window_bins
         self.random_max_retries = random_max_retries
@@ -482,7 +492,18 @@ class InterChromDataset(Dataset):
         self.samples_per_epoch = samples_per_epoch
         self.signal_alpha = signal_alpha
         self._weighted_sampling = False
-        if (
+        self._mixed_hotspot_sampling = False
+        if not self.random_mode and hotspot_fraction > 0:
+            if self.intervals is None or samples_per_epoch is None:
+                raise ValueError(
+                    "hotspot_fraction requires fixed intervals and samples_per_epoch"
+                )
+            self._setup_mixed_hotspot_sampling(
+                hotspot_fraction=hotspot_fraction,
+                hard_negative_fraction=hard_negative_fraction,
+                hard_negative_min_layer=hard_negative_min_layer,
+            )
+        elif (
             not self.random_mode
             and self.intervals is not None
             and samples_per_epoch is not None
@@ -501,6 +522,107 @@ class InterChromDataset(Dataset):
                 self.split_mode,
                 self.samples_per_epoch,
             )
+
+    def _setup_mixed_hotspot_sampling(
+        self,
+        hotspot_fraction: float,
+        hard_negative_fraction: float,
+        hard_negative_min_layer: int,
+    ) -> None:
+        """Set up quota sampling for hotspots, hard negatives and background.
+
+        Positive windows are identified from the ``has_hotspot`` or
+        ``hotspot_count`` columns produced by ``preprocess_inter.py``.
+        Hard negatives are high-layer windows without a detected hotspot;
+        remaining background windows are sampled evenly over available layers.
+        """
+        assert self.intervals is not None
+        if not 0 < hotspot_fraction <= 1:
+            raise ValueError("hotspot_fraction must be in (0, 1]")
+        if not 0 <= hard_negative_fraction < 1:
+            raise ValueError("hard_negative_fraction must be in [0, 1)")
+        if hotspot_fraction + hard_negative_fraction > 1:
+            raise ValueError("hotspot_fraction + hard_negative_fraction must be <= 1")
+
+        if "has_hotspot" in self.intervals.columns:
+            positive_mask = (
+                pd.to_numeric(self.intervals["has_hotspot"], errors="coerce")
+                .fillna(0)
+                .to_numpy()
+                > 0
+            )
+        elif "hotspot_count" in self.intervals.columns:
+            positive_mask = (self.intervals["hotspot_count"].to_numpy() > 0)
+        else:
+            raise ValueError(
+                "Mixed hotspot sampling requires `has_hotspot` or `hotspot_count` "
+                "in the interval CSV. Regenerate intervals with --detect_hotspots."
+            )
+
+        self._hotspot_indices = np.flatnonzero(positive_mask)
+        negative_mask = ~positive_mask
+        if len(self._hotspot_indices) == 0:
+            raise ValueError("Mixed hotspot sampling requested but no positive windows found")
+
+        if "layer" in self.intervals.columns:
+            layers = self.intervals["layer"].to_numpy()
+            hard_mask = negative_mask & (layers >= hard_negative_min_layer)
+            background_mask = negative_mask & ~hard_mask
+        else:
+            hard_mask = np.zeros(len(self.intervals), dtype=bool)
+            background_mask = negative_mask
+        self._hard_negative_indices = np.flatnonzero(hard_mask)
+        self._background_indices = np.flatnonzero(background_mask)
+        if len(self._hard_negative_indices) == 0 and hard_negative_fraction > 0:
+            raise ValueError("No hard-negative windows available for requested sampling")
+        if len(self._background_indices) == 0:
+            self._background_indices = np.flatnonzero(negative_mask)
+        if len(self._background_indices) == 0:
+            raise ValueError("No background windows available for mixed hotspot sampling")
+
+        self._background_by_layer: dict[int, np.ndarray] = {}
+        if "layer" in self.intervals.columns:
+            background_layers = self.intervals.iloc[self._background_indices]["layer"].to_numpy()
+            for layer in np.unique(background_layers):
+                self._background_by_layer[int(layer)] = self._background_indices[
+                    background_layers == layer
+                ]
+
+        assert self.samples_per_epoch is not None
+        self._hotspot_samples = int(round(self.samples_per_epoch * hotspot_fraction))
+        self._hard_negative_samples = int(
+            round(self.samples_per_epoch * hard_negative_fraction)
+        )
+        self._mixed_hotspot_sampling = True
+        logger.info(
+            "InterChromDataset [%s]: mixed hotspot sampling, epoch=%d; "
+            "hotspot=%d (%.1f%%, pool=%d), hard_negative=%d (%.1f%%, pool=%d), "
+            "background=%d (pool=%d, layers=%s)",
+            self.split_mode,
+            self.samples_per_epoch,
+            self._hotspot_samples,
+            100 * hotspot_fraction,
+            len(self._hotspot_indices),
+            self._hard_negative_samples,
+            100 * hard_negative_fraction,
+            len(self._hard_negative_indices),
+            self.samples_per_epoch - self._hotspot_samples - self._hard_negative_samples,
+            len(self._background_indices),
+            sorted(self._background_by_layer),
+        )
+
+    def _sample_mixed_hotspot_index(self, idx: int) -> int:
+        """Map a virtual epoch index to one quota-sampling stratum."""
+        assert self.samples_per_epoch is not None
+        slot = idx % self.samples_per_epoch
+        if slot < self._hotspot_samples:
+            return int(np.random.choice(self._hotspot_indices))
+        if slot < self._hotspot_samples + self._hard_negative_samples:
+            return int(np.random.choice(self._hard_negative_indices))
+        if self._background_by_layer:
+            layer = np.random.choice(list(self._background_by_layer))
+            return int(np.random.choice(self._background_by_layer[int(layer)]))
+        return int(np.random.choice(self._background_indices))
 
     def _setup_signal_weights(self) -> None:
         """Set up signal-based sampling weights."""
@@ -639,6 +761,21 @@ class InterChromDataset(Dataset):
 
         return start + shift, end + shift, apply_rc
 
+    def _jitter_coordinates(self, chrom: str, start: int, end: int) -> tuple[int, int]:
+        """Jitter a fixed training window without breaking input-target alignment."""
+        if self.split_mode != "train" or self.coordinate_jitter_bp == 0:
+            return start, end
+        max_shift = min(
+            self.coordinate_jitter_bp,
+            start,
+            HG38_CHROM_SIZES[chrom] - end,
+        )
+        max_bins = max_shift // self.resolution
+        if max_bins == 0:
+            return start, end
+        shift = int(np.random.randint(-max_bins, max_bins + 1)) * self.resolution
+        return start + shift, end + shift
+
     def _build_input(
         self, chrom: str, start: int, end: int, apply_rc: bool
     ) -> torch.Tensor:
@@ -662,7 +799,7 @@ class InterChromDataset(Dataset):
     def __len__(self) -> int:
         if self.random_mode:
             return int(self.random_samples_per_epoch)
-        if self._weighted_sampling:
+        if self._mixed_hotspot_sampling or self._weighted_sampling:
             return int(self.samples_per_epoch)
         assert self.intervals is not None
         return len(self.intervals)
@@ -672,6 +809,13 @@ class InterChromDataset(Dataset):
             chrom1, start1, end1, chrom2, start2, end2 = (
                 self._sample_random_inter_interval()
             )
+        elif self._mixed_hotspot_sampling:
+            assert self.intervals is not None
+            row = self.intervals.iloc[self._sample_mixed_hotspot_index(idx)]
+            chrom1 = self._to_internal_chrom(str(row.chrom1))
+            start1, end1 = int(row.start1), int(row.end1)
+            chrom2 = self._to_internal_chrom(str(row.chrom2))
+            start2, end2 = int(row.start2), int(row.end2)
         elif self._weighted_sampling:
             # Map idx to actual interval index using signal weights
             assert self.intervals is not None
@@ -688,6 +832,9 @@ class InterChromDataset(Dataset):
             start1, end1 = int(row.start1), int(row.end1)
             chrom2 = self._to_internal_chrom(str(row.chrom2))
             start2, end2 = int(row.start2), int(row.end2)
+
+        start1, end1 = self._jitter_coordinates(chrom1, start1, end1)
+        start2, end2 = self._jitter_coordinates(chrom2, start2, end2)
 
         new_start1, new_end1, rc1 = self._apply_augmentation(chrom1, start1, end1)
         new_start2, new_end2, rc2 = self._apply_augmentation(chrom2, start2, end2)

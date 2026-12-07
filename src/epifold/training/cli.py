@@ -208,6 +208,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="YAML file to override default model params.",
     )
+    model.add_argument(
+        "--init_checkpoint",
+        type=str,
+        default=None,
+        help=(
+            "Initialize model weights from a Lightning checkpoint while "
+            "starting a fresh optimizer and learning-rate schedule."
+        ),
+    )
 
     # ---- training ----
     train = p.add_argument_group("Training")
@@ -226,6 +235,17 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=0.0,
         help="Weight for the auxiliary Pearson correlation loss. Set to 0 to disable.",
+    )
+    train.add_argument(
+        "--signal_loss_weights",
+        type=float,
+        nargs=4,
+        default=None,
+        metavar=("W_LT5", "W_5_9", "W_10_19", "W_GE20"),
+        help=(
+            "Piecewise MSE weights for raw-contact bins <5, 5-9, 10-19, "
+            "and >=20."
+        ),
     )
     train.add_argument(
         "--hotspot_loss_weight",
@@ -259,10 +279,22 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Hotspot detector used by the auxiliary loss. 'quantile' preserves "
             "the original per-pixel behavior; 'patch' detects compact enriched "
-            "2D patches relative to donut and stripe backgrounds."
+            "2D patches relative to their four cardinal 5x5 neighbors."
         ),
     )
     train.add_argument("--hotspot_patch_size", type=int, default=5)
+    train.add_argument(
+        "--hotspot_cardinal_enrichment",
+        type=float,
+        default=1.5,
+        help="Patch mode: required center/four-cardinal-neighbor raw-count ratio.",
+    )
+    train.add_argument(
+        "--hotspot_min_center_mean",
+        type=float,
+        default=10.0,
+        help="Patch mode: minimum central 5x5 raw-count mean.",
+    )
     train.add_argument("--hotspot_background_size", type=int, default=11)
     train.add_argument("--hotspot_min_pixels", type=int, default=3)
     train.add_argument("--hotspot_min_span", type=int, default=2)
@@ -285,7 +317,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--devices",
         type=str,
         default="auto",
-        help="GPU device IDs (comma-sep) or 'auto'.",
+        help="Comma-separated GPU IDs, 'cpu', or 'auto'.",
     )
     train.add_argument(
         "--precision",
@@ -338,9 +370,43 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help=(
-            "Number of fixed inter-chromosomal training intervals sampled "
-            "without replacement per epoch. Sampling is stratified by the "
-            "CSV layer column; validation and test remain complete."
+            "Virtual epoch size for fixed inter-chromosomal sampling. Required "
+            "when --inter_hotspot_fraction is enabled; validation and test "
+            "remain complete."
+        ),
+    )
+    inter.add_argument(
+        "--inter_hotspot_fraction",
+        type=float,
+        default=0.0,
+        help=(
+            "Training-only fraction of each virtual epoch drawn from windows "
+            "with has_hotspot=1. Requires hotspot-annotated interval CSVs and "
+            "--inter_samples_per_epoch."
+        ),
+    )
+    inter.add_argument(
+        "--inter_hard_negative_fraction",
+        type=float,
+        default=0.0,
+        help=(
+            "Training-only fraction drawn from high-layer windows without a "
+            "hotspot. Remaining samples are layer-balanced background."
+        ),
+    )
+    inter.add_argument(
+        "--inter_hard_negative_min_layer",
+        type=int,
+        default=8,
+        help="Minimum signal layer for a non-hotspot hard-negative window.",
+    )
+    inter.add_argument(
+        "--inter_coordinate_jitter_bp",
+        type=int,
+        default=0,
+        help=(
+            "Training-only, bin-aligned independent coordinate jitter for "
+            "each fixed inter-chromosomal window; inputs and target move together."
         ),
     )
 

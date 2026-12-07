@@ -198,6 +198,8 @@ class BigWigFeatureSource(GenomicFeatureSource):
                 transforms = [transforms]
             if len(transforms) == 1 and len(self.file_paths) > 1:
                 transforms = transforms * len(self.file_paths)
+            if len(transforms) != len(self.file_paths):
+                raise ValueError("Provide one bigWig transform or one per input track")
             self._transforms = []
             for t in transforms:
                 if t not in self._TRANSFORM_MAP:

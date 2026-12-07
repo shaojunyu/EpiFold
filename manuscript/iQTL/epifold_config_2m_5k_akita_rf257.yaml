@@ -1,0 +1,44 @@
+# CD4+CD8 sequence-only model for 2-Mb, 5-kb Akita-normalized targets.
+# Ten encoder blocks preserve approximately the same within-chunk reduction as
+# the 1-Mb/2,048-bp Akita benchmark; seven decoder blocks give a 257-bin RF.
+embedding_dim: 96
+rel_pos_dim: 32
+overlap_size: 200
+pair_feature_mode: mean_absdiff
+use_symmetric2d: false
+encoder_params:
+  n_blocks: 10
+  stem_kernel_size: 11
+  stem_channels: 128
+  channel_init: 96
+  kernel_size: 3
+  norm: true
+  pool_func: max
+  pool_size: 2
+  residual: true
+  act_func: gelu
+  order: ACNDR
+  skip_layers: [5, 7, 9]
+  skip_act_func: gelu
+transformer_params:
+  n_blocks: 4
+  n_heads: 8
+  n_pos_features: 32
+  key_len: 32
+  value_len: 32
+  pos_dropout: 0.01
+  attn_dropout: 0.05
+  ff_dropout: 0.05
+decoder_params:
+  n_blocks: 7
+  stem_channels: 128
+  stem_kernel_size: 3
+  channel_init: 96
+  bottleneck: true
+  kernel_size: 3
+  dilation_mult: 2
+  norm: true
+  residual: true
+  dropout: 0.1
+  act_func: gelu
+  order: ACNDR
