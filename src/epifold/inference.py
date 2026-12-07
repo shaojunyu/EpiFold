@@ -151,6 +151,8 @@ class Predictor:
         expected = (params["input_channels"], params["input_seq_len"])
         if x.shape != expected or not np.isfinite(x).all():
             raise ValueError(f"Expected finite input of shape {expected}, got {x.shape}")
+        if not x.flags.writeable or any(stride < 0 for stride in x.strides):
+            x = x.copy()
         inputs = torch.as_tensor(x, dtype=torch.float32, device=self.device).unsqueeze(0)
         prediction = self.model(inputs)
         if isinstance(prediction, tuple):

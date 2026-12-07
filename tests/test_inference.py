@@ -17,6 +17,9 @@ def test_array_prediction():
     predictor = inference.Predictor(MapModel(), config, "cpu")
     x = np.array([[1, 2]], dtype=np.float32)
     np.testing.assert_array_equal(predictor.predict(x), [[[1, 2], [2, 4]]])
+    np.testing.assert_array_equal(predictor.predict(x[:, ::-1]), [[[4, 2], [2, 1]]])
+    x.setflags(write=False)
+    np.testing.assert_array_equal(predictor.predict(x), [[[1, 2], [2, 4]]])
     for invalid in (x.T, np.array([[1, np.nan]])):
         with pytest.raises(ValueError, match="finite input of shape"):
             predictor.predict(invalid)
