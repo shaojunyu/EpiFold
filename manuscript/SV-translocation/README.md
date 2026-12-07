@@ -1,4 +1,8 @@
-# SJALL068279 translocation application: cis baseline training
+# Structural-variant predictions
+
+Supplementary Figure 3c uses SJAUL068292 (GSM5028225). The [panel plotting script](plot_sjaul068292_publication.py) reads the reconstructed experimental map, predicted map and derivative-chromosome inputs from an NPZ. The submitted Methods and the archived Table S3 run use hg38 chr14:99,455,778 (+) followed by chr8:129,446,603 (+), with 2 Mb on each side. The archived run overrides the earlier case coordinates in the prediction script. Check the segments in the run metadata before plotting. The plotting script also has earlier display defaults. Changing the displayed endpoints cannot change which genomic intervals were used to generate the NPZ.
+
+## Earlier cis baseline in SJALL068279
 
 This workflow trains a 4-Mb/5-kb EpiFold model on the H3K27ac HiChIP map from
 the primary leukemia sample SJALL068279 (GSM5028224). It is the cis background
